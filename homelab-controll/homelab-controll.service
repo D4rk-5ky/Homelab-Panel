@@ -1,0 +1,16 @@
+[Unit]
+Description=Homelab Flask Kontrolpanel
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=example-user
+Group=example-user
+WorkingDirectory=/home/example-user/Scripts/homelab-controll
+ExecStart=/usr/bin/python3 /home/example-user/Scripts/homelab-controll/app.py
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target 
