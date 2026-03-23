@@ -1,0 +1,33 @@
+{
+  "mqtt": {
+    "host": "mqtt.example.com",
+    "port": 1883,
+    "user": "",
+    "pass": "",
+    "keepalive": 30
+  },
+  "client_ids": {
+    "status": "example-server-status",
+    "command_listener": "example-server-command-listener"
+  },
+  "topics": {
+    "control_power": "example-server/control/power",
+    "status_power": "example-server/status/power",
+    "status_action": "example-server/status/action",
+    "status_hostname": "example-server/status/hostname",
+    "status_uptime": "example-server/status/uptime",
+    "status_last_command": "example-server/status/last_command",
+    "status_last_result": "example-server/status/last_result",
+    "status_last_message": "example-server/status/last_message",
+    "status_last_updated": "example-server/status/last_updated"
+  },
+  "timing": {
+    "publish_uptime_every": 30
+  },
+  "commands": {
+    "shutdown_delay": "shutdown_delay.sh",
+    "shutdown_cancel": "shutdown_cancel.sh",
+    "reboot_delay": "reboot_delay.sh",
+    "reboot_cancel": "reboot_cancel.sh"
+  }
+}
