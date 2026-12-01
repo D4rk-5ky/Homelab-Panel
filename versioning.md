@@ -24,6 +24,17 @@ Release ZIPs must exclude generated Python bytecode/cache files and temporary/bu
 
 ---
 
+## 0.0.29 — 2026-12-01
+
+### Native Linux executable builds
+
+- Advance exactly 0.0.28 → 0.0.29. Add a Python 3 venv/PyInstaller workflow, pinned `dependencies.txt`, `BUILDING.md`, build spec and script. Keep runtime-only `requirements.txt` and both disclaimers. Preserve the identical lowercase version-history copy.
+- Build server and client executables; the client selects the original listener or status service. Add help/version/root inspection before config access. Keep configs/state/scripts in the external installation and templates/static/VERSION in the bundle.
+- Adapt the existing bounded MQTT worker to re-enter the executable, retaining private stdin, deadlines, QoS, retention and no retries. Restore the system library search path before services launch external commands.
+- Move the shell helper's existing JSON/history Python blocks into `shared_modules/control_helpers.py`, retaining locking, classification, caps and atomic replacement. Route shell helper operations through the running executable when frozen, with the original Python fallback for source deployments.
+- Ignore local venvs and temporary build directories. Stage only public runtime inputs; commit final Linux x86_64 binaries, SHA-256 checksums and generic platform metadata. No deployment configs or runtime state are bundled.
+- Add source regressions and opt-in real executable checks for configs, startup, web assets/authentication, both agent services, shell helpers and localhost MQTT success/failure/timeout paths. Update the function map and validation evidence. ARMv6, older glibc, real power/device actions and deployment service installation remain unverified.
+
 ## 0.0.28 — 2026-10-26
 
 ### Configurable Waitress and bounded state caching for Pi Zero W

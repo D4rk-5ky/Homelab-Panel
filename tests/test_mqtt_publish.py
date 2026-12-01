@@ -271,6 +271,8 @@ class PublisherTests(unittest.TestCase):
             lib = modules / 'homelab_control_lib.sh'
             config = configs / 'config.json'
             shutil.copyfile(ROOT / 'homelab-control/modules/homelab_control_lib.sh', lib)
+            shutil.copytree(ROOT / 'shared_modules', root / 'shared_modules')
+            shutil.copyfile(ROOT / 'VERSION', root / 'VERSION')
             shutil.copyfile(ROOT / 'homelab-control/configs/config.example.json', config)
             shim = root / 'python3'
             shim.write_text(f'''#!{sys.executable}

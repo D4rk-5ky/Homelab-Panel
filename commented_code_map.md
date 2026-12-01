@@ -319,7 +319,7 @@ All three included units are deployment examples; their `User`, `Group`, `Workin
 | ResizeObserver / resize callback | Recalculates job-list height on width changes. |
 | Form `confirm(...)` handlers | Preserve configured confirmation before web actions; not used by HA MQTT presses. |
 
-## External commands and embedded Python
+## External commands and shared Python helpers
 
 | Command / block | What / why |
 |---|---|
@@ -330,9 +330,9 @@ All three included units are deployment examples; their `User`, `Group`, `Workin
 | `wakeonlan -i BROADCAST MAC` | Sends a magic packet to the configured broadcast destination. |
 | `ping -c 1 -W TIMEOUT HOST` | Gets one bounded reachability sample: `-c 1` sends one probe and `-W` uses seconds on Linux or milliseconds on macOS; the caller also applies a three-second process timeout. |
 | `shutdown -h +1`, `shutdown -r +1`, `shutdown -c` | `-h` schedules shutdown/halt, `-r` schedules reboot, `+1` is one minute, and `-c` cancels either operation. The shared helper uses `sudo` only for non-root execution. |
-| `json_get` Python heredoc | Parses required dotted JSON keys rather than evaluating shell text; missing required configuration fails immediately under `set -e`. |
-| `append_command_history` Python heredoc | Locks the shared event file, classifies the command, appends/caps history and replaces the file atomically. |
-| `history_payload` Python heredoc | Produces compact JSON for retained history publication, with malformed/missing-file fallback. |
+| `shared_modules/control_helpers.py::json_get` | Parses required dotted JSON keys rather than evaluating shell text; missing required configuration fails immediately under `set -e`. |
+| `shared_modules/control_helpers.py::append_history` | Locks the shared event file, classifies the command, appends/caps history and replaces the file atomically. |
+| `shared_modules/control_helpers.py::history_payload` | Produces compact JSON for retained history publication, with malformed/missing-file fallback. |
 | `systemctl daemon-reload`, `enable --now`, `restart`, `status` | Reload unit definitions, enable/start services, reload app configuration, or inspect service state. |
 | `journalctl -u UNIT -f` | Restricts log output to one unit and follows new messages. |
 | `python3 -B -m unittest discover -s tests -v` | Runs the offline regression checks without writing bytecode; verbose discovery selects the included test directory. |
@@ -593,3 +593,43 @@ Each check loads the real panel with mocked background I/O and temporary files; 
 The test-only macOS path normalization in test_home_assistant.py uses Path.resolve() before asserting exact action argv, matching the existing production realpath guard. It does not relax containment or executable checks.
 
 The browser fixture creates its real Waitress server from WEB_SERVER_OPTIONS, overriding only the localhost bind and ephemeral port. Its clock check brings the page forward and waits for observed age/countdown movement with a seven-second bound instead of assuming a tick within a fixed sleep. add_clocks() uses a ten-second test-only deadline; production JavaScript and power/job timing are unchanged.
+
+
+## Executable build and runtime paths
+
+| Function / command | What / why |
+|---|---|
+| `shared_modules/runtime.py::project_root(source_file)` | Retains source-relative installation lookup; frozen services use the launcher's absolute `HOMELAB_ROOT`, keeping configs/state/scripts out of temporary extraction storage. |
+| `resource_root(source_file)` | Finds frozen read-only assets under `_MEIPASS` or the source root. The panel explicitly locates its Flask templates/static directory here. |
+| `shared_modules/packaged.py::main(role)` | Parses help/version/root before config I/O; dispatches server, client listener/status, MQTT and shell helpers to existing implementations. Validates external config presence, exports the root/helper executable, restores the system library path for external commands and runs the service once. |
+| `packaging/server.py`, `packaging/client.py` | Small executable entry blocks selecting the role and returning dispatcher status. |
+| `packaging/build.py::main()` | Requires a Linux venv; stages a public-input allow-list in temporary storage, invokes the spec, verifies both versions, copies final executables, writes hashes/platform metadata and cleans intermediates. `--output`, `--help`, `--version` expose build controls. |
+| `packaging/homelab.spec` | Analyzes each service and shared helpers, excludes active `configs`, embeds VERSION and server web assets, and produces two console one-file executables. |
+| `control_helper()` shell function | Routes JSON/history work to the inherited `HOMELAB_HELPER_EXECUTABLE control-helper`, falling back to the shared Python file for source installations. `--` preserves positional text beginning with a dash. |
+| `mqtt_pub()` shell function | Uses that executable's `mqtt` command when provided, otherwise the existing Python publisher; keeps payload on stdin, config credentials off argv and failure propagation. |
+| `shared_modules/control_helpers.py::json_get()` | Existing dotted config lookup moved out of the shell heredoc, shared by source/frozen callers. |
+| `append_history()` | Existing flock, corruption fallback, event classification, cap and atomic replacement moved intact from the shell heredoc. |
+| `history_payload()` | Existing compact-JSON history output and malformed/missing fallback. |
+| `control_helpers.cli_main()` | Parses `json-get`, `append-history`, `history-payload` positional arguments plus top-level help/version; performs no service startup. |
+| `shared_modules/mqtt.py::publish_message()` | Uses `EXECUTABLE mqtt --request-stdin` in a bundle and the original Python command otherwise; retains bounded private-stdin worker protocol. |
+| `python3 -m venv .venv`, `pip install -r dependencies.txt` | Create the ignored build environment and install the pinned runtime/build dependencies. |
+| `HOMELAB_BINARY_DIR=... python -m unittest discover -s tests -v` | Opt into real executable tests alongside the source suite; no real power commands or external MQTT services. |
+| `sha256sum -c SHA256SUMS` | Verify final binaries against their recorded checksums. |
+
+## Packaging regression tests
+
+`tests/test_packaging.py`:
+- `test_source_paths_ignore_frozen_environment()` preserves source-relative behavior.
+- `test_frozen_resources_and_writable_root_are_separate()` distinguishes external state from embedded assets.
+- `test_frozen_publish_dispatch_and_secret_stdin()` checks executable re-entry, timeout and private worker input.
+- `test_moved_helpers_preserve_history_and_json()` checks moved helper semantics, Unicode, bounded history, categories and corrupt-file recovery.
+
+`tests/test_executables.py` (requires `HOMELAB_BINARY_DIR`):
+- `setUp()` creates a temporary source-free installation and resolves built binaries.
+- `run_binary()` executes a bounded CLI check outside the checkout.
+- `test_inspection_missing_config_and_helper_dispatch()` checks CLI and actionable missing-config errors without startup.
+- `test_real_bounded_mqtt_transport()` adapts the existing localhost wire checks through each real binary; nested `publish()` invokes the external config/stdin CLI.
+- `broker()` / nested `serve()` provide a loopback-only acknowledging MQTT peer that never sends control commands.
+- `service()` always terminates test services and checks for startup tracebacks.
+- `test_server_templates_static_auth_and_external_state()` starts frozen Waitress using external config and bundled assets, checks HTTP auth/static/template responses.
+- `test_client_services_and_frozen_shell_bridge()` starts both agent modes, checks MQTT traffic, and invokes shell history helpers with system Python trapped.

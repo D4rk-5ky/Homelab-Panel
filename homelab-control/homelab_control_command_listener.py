@@ -13,6 +13,10 @@ PROJECT_ROOT = os.path.dirname(BASE_DIR)
 if PROJECT_ROOT not in sys.path:
     sys.path.insert(0, PROJECT_ROOT)
 
+from shared_modules.runtime import project_root
+PROJECT_ROOT = str(project_root(__file__))
+BASE_DIR = os.path.join(PROJECT_ROOT, "homelab-control")
+
 # Parse inspection options before importing runtime dependencies or private configs.
 if __name__ == "__main__":
     from shared_modules.cli import parse_service_cli

@@ -17,6 +17,12 @@ if APP_DIR not in sys.path:
 if PROJECT_ROOT not in sys.path:
     sys.path.insert(0, PROJECT_ROOT)
 
+from shared_modules.runtime import project_root, resource_root
+PROJECT_ROOT = str(project_root(__file__))
+APP_DIR = os.path.join(PROJECT_ROOT, "homelab-panel")
+if APP_DIR not in sys.path:
+    sys.path.insert(0, APP_DIR)
+
 # Parse inspection options before importing runtime dependencies or private configs.
 if __name__ == "__main__":
     from shared_modules.cli import parse_service_cli
@@ -65,7 +71,9 @@ PANEL_STATE_DIR = os.path.join(APP_DIR, "state")
 PANEL_HISTORY_FILE = os.path.join(PANEL_STATE_DIR, "panel_action_history.json")
 PANEL_RUNTIME_FILE = os.path.join(PANEL_STATE_DIR, "device_runtime_state.json")
 PANEL_JOBS_FILE = os.path.join(PANEL_STATE_DIR, "panel_jobs.json")
-app = Flask(__name__)
+app = Flask(__name__,
+            template_folder=str(resource_root(__file__) / "homelab-panel/templates"),
+            static_folder=str(resource_root(__file__) / "homelab-panel/static"))
 app.config.update(
     SECRET_KEY=str(WEB_AUTH_CONFIG["secret_key"]),
     SESSION_COOKIE_HTTPONLY=True,

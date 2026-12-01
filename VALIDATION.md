@@ -1,3 +1,45 @@
+# Homelab Panel 0.0.29 — executable validation
+
+Prepared 2026-12-01 from clean `HomeLab-Panel-Next` commit
+`7f035c875627641b8eb513a1da2486f7b85a0b98`. Version advances exactly 0.0.28 → 0.0.29.
+
+## Build and verification
+
+- Both PyInstaller one-file executables build successfully using the pinned
+  `dependencies.txt` in a Python 3 venv. `pip check` reports no broken requirements.
+- Build host: Linux x86_64, CPython 3.14.4, PyInstaller 6.22.0, glibc 2.43. Final
+  hashes and generic platform metadata are stored beside the binaries.
+- 74 tests pass with `HOMELAB_BINARY_DIR` set: 66 existing source tests, four new
+  packaging regressions and four actual-executable integration tests. The latter
+  start Waitress and both client service modes from temporary external configs,
+  check public/login/authenticated pages and static assets, reject missing config,
+  exercise real MQTT QoS 0/1/2, retention, broker rejection and lost acknowledgement,
+  and run shell history helpers with system Python trapped. The listener fixture
+  allows for its existing five-second callback wait before publication proceeds.
+- Tests use localhost MQTT/HTTP peers, mocked power commands and temporary state.
+  No actual shutdown, reboot, wake, device control, broker login or systemd
+  installation was performed.
+- Python parsing, Bash syntax, diff whitespace, both unchanged disclaimer bodies,
+  version-history equality and ignored venv/build paths checked.
+- Both executable archives, their decompressed PYZ members and embedded standard
+  library ZIP were scanned for the previously identified private values and build
+  username. No matches found (351 client / 844 server members including containers).
+  The build stages no active configs, state/logs, caches or Git metadata.
+- All original tracked paths remain. The full project ZIP includes final binaries
+  and excludes venvs, build intermediates, bytecode, runtime state and private files.
+
+## Limits
+
+The binaries require Linux x86_64 with glibc 2.43 or newer; compatibility on other
+hosts is unverified. ARMv6/Pi Zero W and ARM64 require native builds. Hardware power
+operations, live Home Assistant/broker integration, real systemd deployment and
+browser/Chromium interaction were not exercised in this packaging change. Existing
+browser code is unchanged. See BUILDING.md for deployment requirements and tests.
+
+---
+
+## Previous version validation (historical record)
+
 # Homelab Panel 0.0.28 — validation
 
 Prepared 2026-10-26 from the user's replacement archive `Homelab-Panel-main.zip`,

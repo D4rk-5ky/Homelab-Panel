@@ -1,6 +1,6 @@
 # Homelab Panel
 
-Current packaged version: **0.0.28**. Inspect it with `python3 homelab-panel/app.py --version`.
+Current packaged version: **0.0.29**. Inspect it with `python3 homelab-panel/app.py --version`.
 
 Homelab Panel monitors and controls homelab devices through a Flask webpage served by Waitress and MQTT. It supports Wake-on-LAN, configured remote jobs, local shutdown/reboot controls, device history, and optional automatic Home Assistant buttons. The dashboard loads once and updates changed status/job cards through small JSON requests.
 
@@ -73,6 +73,16 @@ Discovery runs when the panel connects/reconnects to MQTT and when Home Assistan
 Home Assistant also receives combined-online and ping binary sensors, uptime, last-command, and job-status sensors for each remote device. Combined online requires both ping and fresh MQTT `power=online` while the panel is connected to the broker.
 
 Protocol references: [Home Assistant MQTT discovery](https://www.home-assistant.io/integrations/mqtt/#mqtt-discovery) and [MQTT buttons](https://www.home-assistant.io/integrations/button.mqtt/).
+
+## Executable builds
+
+See [BUILDING.md](BUILDING.md) for the Python 3 venv setup, pinned `dependencies.txt`,
+PyInstaller build commands, verification and executable/systemd usage. Final Linux
+x86_64 binaries are in `executables/linux-x86_64/`; they require glibc 2.43 or newer.
+Build on the target architecture/distribution for Raspberry Pi or older Linux hosts.
+Use `homelab-panel-server` for the panel and `homelab-control-client listener` /
+`homelab-control-client status` for the two agent services. Pass `--root` as documented
+to keep configuration and state outside the executables.
 
 ## Installation
 

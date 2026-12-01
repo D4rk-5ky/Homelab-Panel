@@ -1,0 +1,11 @@
+{
+  "version": "0.0.29",
+  "system": "Linux",
+  "architecture": "x86_64",
+  "python": "3.14.4",
+  "libc": [
+    "glibc",
+    "2.43"
+  ],
+  "pyinstaller": "6.22.0"
+}

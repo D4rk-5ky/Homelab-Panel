@@ -22,3 +22,11 @@ __pycache__/
 # Shared power scripts under scripts/ are tracked project source.
 # Do not add scripts/ to this ignore file.
 
+
+# Local virtual environments and temporary PyInstaller output
+venv/
+.build-venv/
+build/
+dist/
+.pyinstaller/
+# Final reviewed binaries under executables/ are intentionally tracked.
