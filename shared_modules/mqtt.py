@@ -224,7 +224,9 @@ def publish_message(settings: dict, topic: str, payload: str, *, qos: int,
             raise ValueError("MQTT timeout must be a positive finite number")
         request = {"settings": settings, "topic": topic, "payload": payload,
                    "qos": qos, "retain": retain, "timeout": timeout}
-        result = subprocess.run([sys.executable, "-B", str(Path(__file__).resolve()), "--request-stdin"],
+        worker = ([sys.executable, "mqtt", "--request-stdin"] if getattr(sys, "frozen", False)
+                  else [sys.executable, "-B", str(Path(__file__).resolve()), "--request-stdin"])
+        result = subprocess.run(worker,
                                 input=json.dumps(request, ensure_ascii=False), capture_output=True,
                                 text=True, timeout=timeout, check=False)
         if result.returncode:

@@ -16,18 +16,16 @@ HISTORY_FILE="${STATE_DIR}/history.json"
 HISTORY_LOCK_FILE="${STATE_DIR}/history.lock"
 COMMAND_LOG_FILE="${LOG_DIR}/commands.log"
 
+control_helper() {
+    if [[ -n "${HOMELAB_HELPER_EXECUTABLE:-}" ]]; then
+        "${HOMELAB_HELPER_EXECUTABLE}" control-helper "$@"
+    else
+        python3 "${BASE_DIR}/../shared_modules/control_helpers.py" "$@"
+    fi
+}
+
 json_get() {
-    local key="$1"
-    python3 - "$CONFIG_FILE" "$key" <<'PY'
-import json, sys
-config_path = sys.argv[1]
-key_path = sys.argv[2].split(".")
-with open(config_path, "r", encoding="utf-8") as f:
-    data = json.load(f)
-for part in key_path:
-    data = data[part]
-print(data)
-PY
+    control_helper json-get -- "$CONFIG_FILE" "$1"
 }
 
 TOPIC_POWER="$(json_get topics.status_power)"
@@ -57,7 +55,13 @@ mqtt_pub() {
 
     # Keep payload bytes on stdin and credentials in the existing JSON config.
     # The shared Python helper owns all MQTT transport and reports failure via rc.
-    printf '%s' "${payload}" | python3 "${BASE_DIR}/../shared_modules/mqtt.py" \
+    local -a publisher
+    if [[ -n "${HOMELAB_HELPER_EXECUTABLE:-}" ]]; then
+        publisher=("${HOMELAB_HELPER_EXECUTABLE}" mqtt)
+    else
+        publisher=(python3 "${BASE_DIR}/../shared_modules/mqtt.py")
+    fi
+    printf '%s' "${payload}" | "${publisher[@]}" \
         --config "${CONFIG_FILE}" --topic "${topic}" --qos 1 --retain > /dev/null
 }
 
@@ -74,78 +78,13 @@ append_command_history() {
     local timestamp="$4"
 
     ensure_dirs
-    python3 - \
-        "${HISTORY_FILE}" \
-        "${HISTORY_LOCK_FILE}" \
-        "${HISTORY_MAX_ENTRIES}" \
-        "${command}" \
-        "${result}" \
-        "${message}" \
-        "${timestamp}" <<'PY'
-import fcntl
-import json
-import os
-import sys
-
-history_file, lock_file, max_entries, command, result, message, timestamp = sys.argv[1:]
-max_entries = max(1, int(max_entries))
-
-os.makedirs(os.path.dirname(history_file), exist_ok=True)
-with open(lock_file, "a+", encoding="utf-8") as lock:
-    fcntl.flock(lock.fileno(), fcntl.LOCK_EX)
-    try:
-        with open(history_file, "r", encoding="utf-8") as f:
-            history = json.load(f)
-    except (FileNotFoundError, OSError, json.JSONDecodeError, TypeError):
-        history = []
-
-    if not isinstance(history, list):
-        history = []
-
-    command_lower = command.lower()
-    if "shutdown" in command_lower or "reboot" in command_lower:
-        category = "power"
-    elif "backup" in command_lower or "sync" in command_lower:
-        category = "backup"
-    elif "watchtower" in command_lower or "update" in command_lower:
-        category = "maintenance"
-    else:
-        category = "command"
-
-    history.append({
-        "timestamp": timestamp,
-        "archived_at": timestamp,
-        "command": command,
-        "result": result,
-        "message": message,
-        "source": "Remote enhed",
-        "category": category,
-        "event_type": "command_status",
-        "severity": "error" if result.lower() == "failure" else "info",
-    })
-    history = history[-max_entries:]
-
-    tmp = history_file + ".tmp"
-    with open(tmp, "w", encoding="utf-8") as f:
-        json.dump(history, f, ensure_ascii=False, indent=2)
-        f.write("\n")
-    os.replace(tmp, history_file)
-PY
+    control_helper append-history -- \
+        "${HISTORY_FILE}" "${HISTORY_LOCK_FILE}" "${HISTORY_MAX_ENTRIES}" \
+        "${command}" "${result}" "${message}" "${timestamp}"
 }
 
 history_payload() {
-    python3 - "${HISTORY_FILE}" <<'PY'
-import json, sys
-path = sys.argv[1]
-try:
-    with open(path, "r", encoding="utf-8") as f:
-        data = json.load(f)
-except (FileNotFoundError, OSError, json.JSONDecodeError, TypeError):
-    data = []
-if not isinstance(data, list):
-    data = []
-print(json.dumps(data, ensure_ascii=False, separators=(",", ":")))
-PY
+    control_helper history-payload -- "${HISTORY_FILE}"
 }
 
 publish_history() {

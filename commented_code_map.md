@@ -25,7 +25,7 @@ Current-code map for Homelab Panel. This is not release history; it explains wha
 | `load_runtime_state_unlocked()` | Loads persistent per-device runtime/expected-state data; state survives panel restart. |
 | `save_runtime_state_unlocked()` | Atomically saves runtime state; avoids corruption during monitor updates. |
 | `get_device_runtime()` | Returns one device runtime state under lock; callers cannot mutate shared data unsafely. |
-| `update_device_runtime()` | Merges and persists per-device runtime fields under lock; centralizes expected/transition state writes. |
+| `update_device_runtime()` | Merges per-device runtime fields under lock; skips the disk write only if every requested key already exists unchanged. Persists real/new fields immediately, reducing repeated boot-ID SD writes without write-behind risk. |
 | `get_expected_state()` | Returns expected state from an optional batched runtime record or the existing live reader, then the device default; keeps planned-downtime interpretation in one function. |
 | `set_expected_state()` | Persists expected state, reason and timestamp; power workflows can explain why offline is expected. |
 | `load_panel_jobs_unlocked()` | Loads persistent panel-side job records; job display survives panel restarts. |
@@ -296,9 +296,9 @@ All three included units are deployment examples; their `User`, `Group`, `Workin
 
 | Class / method | What / why |
 |---|---|
-| `PanelJsonCache.__init__()` | Creates one lock and file-version dictionary for the fixed runtime files. |
-| `PanelJsonCache.version()` | Returns inode/mtime/ctime/size, or None when missing, without loading/copying cached data; prepared requests detect external edits with one check per source. |
-| `PanelJsonCache.load()` | Checks inode/mtime/ctime/size, parses changed JSON, and returns deep copies; missing/corrupt files evict old data. |
+| `PanelJsonCache.__init__()` | Validates enabled/max_files/max_bytes, then creates a lock, LRU file dictionary and combined source-byte counter; bounds retained JSON while keeping existing defaults usable. |
+| `PanelJsonCache.version()` | Returns device/inode/mtime/ctime/size, or None when missing, without loading/copying cached data; prepared requests detect external edits with one check per source. |
+| `PanelJsonCache.load()` | Checks file signatures, reuses an isolated cached copy or decodes the opened file. Compares fstat before/after, bypasses disabled/oversized/unstable reads, evicts LRU entries to enforce count and source-byte limits, and releases entries on parse/read failure. Bypassed objects are private and need no extra copy; disk contents are never evicted. |
 | `PanelJobsCache.__init__()` | Creates one lock and current source/result entry per configured device. |
 | `PanelJobsCache.merge()` | Merges/de-duplicates/sorts panel and remote job sources only when content changes; returns isolated copies before time-dependent timeout evaluation. |
 | `PanelDashboardCache.__init__()` | Creates separate prepare/render locks, one prepared view, process-instance/revision state and bounded per-device row caches. |
@@ -319,20 +319,20 @@ All three included units are deployment examples; their `User`, `Group`, `Workin
 | ResizeObserver / resize callback | Recalculates job-list height on width changes. |
 | Form `confirm(...)` handlers | Preserve configured confirmation before web actions; not used by HA MQTT presses. |
 
-## External commands and embedded Python
+## External commands and shared Python helpers
 
 | Command / block | What / why |
 |---|---|
-| `python3 app.py` | Starts one Waitress process with four request threads plus panel MQTT/status workers with no arguments; help/version exit before startup. |
+| `python3 app.py` | Starts one Waitress process with validated WEB_SERVER_CONFIG (two request threads by default) plus panel MQTT/status workers with no arguments; help/version exit before startup. |
 | `python3 homelab_control_command_listener.py` | Loads the agent allow-list and runs the MQTT command listener. |
 | `python3 homelab_control_status_indicator.py` | Starts Linux availability/boot/uptime/current-status publication; Linux `/proc` supplies uptime and boot identity. |
 | `python3 shared_modules/mqtt.py --config PATH --topic TOPIC --qos 1 --retain` | Publishes the stdin payload as retained telemetry through Paho. The same CLI without `--retain` can send commands. The JSON config supplies credentials without placing them in argv. |
 | `wakeonlan -i BROADCAST MAC` | Sends a magic packet to the configured broadcast destination. |
 | `ping -c 1 -W TIMEOUT HOST` | Gets one bounded reachability sample: `-c 1` sends one probe and `-W` uses seconds on Linux or milliseconds on macOS; the caller also applies a three-second process timeout. |
 | `shutdown -h +1`, `shutdown -r +1`, `shutdown -c` | `-h` schedules shutdown/halt, `-r` schedules reboot, `+1` is one minute, and `-c` cancels either operation. The shared helper uses `sudo` only for non-root execution. |
-| `json_get` Python heredoc | Parses required dotted JSON keys rather than evaluating shell text; missing required configuration fails immediately under `set -e`. |
-| `append_command_history` Python heredoc | Locks the shared event file, classifies the command, appends/caps history and replaces the file atomically. |
-| `history_payload` Python heredoc | Produces compact JSON for retained history publication, with malformed/missing-file fallback. |
+| `shared_modules/control_helpers.py::json_get` | Parses required dotted JSON keys rather than evaluating shell text; missing required configuration fails immediately under `set -e`. |
+| `shared_modules/control_helpers.py::append_history` | Locks the shared event file, classifies the command, appends/caps history and replaces the file atomically. |
+| `shared_modules/control_helpers.py::history_payload` | Produces compact JSON for retained history publication, with malformed/missing-file fallback. |
 | `systemctl daemon-reload`, `enable --now`, `restart`, `status` | Reload unit definitions, enable/start services, reload app configuration, or inspect service state. |
 | `journalctl -u UNIT -f` | Restricts log output to one unit and follows new messages. |
 | `python3 -B -m unittest discover -s tests -v` | Runs the offline regression checks without writing bytecode; verbose discovery selects the included test directory. |
@@ -554,4 +554,82 @@ The browser fixture also defines `add_clocks()` (receive time plus a short activ
 
 - `test_unloaded_job_deadline_still_updates_active_count()` verifies that an active older job outside the initial five still expires server-side, updates the active count, remains available on expansion and leaves persisted data unchanged.
 - `test_custom_initial_batch_does_not_change_retention()` verifies a configured two-row initial batch independently of the retained job count.
-- `_job_window()` appends a small scroll-for-more sentinel when older rows exist, providing a scroll target even if the initial batch exactly fits the list. It disappears after the complete prefix is loaded. The existing Waitress startup fixture also omits `DASHBOARD_JOB_PAGE_SIZE` to exercise the default for older active configs.
+- `_job_window()` appends a small scroll-for-more sentinel when older rows exist, providing a scroll target even if the initial batch exactly fits the list. It disappears after the complete prefix is loaded. The existing Waitress startup fixture omits `DASHBOARD_JOB_PAGE_SIZE`, `WEB_SERVER_CONFIG` and `STATE_CACHE_CONFIG` to exercise defaults for older active configs.
+
+
+## Waitress configuration and bounded JSON state reuse
+
+| Function / block | What / why |
+|---|---|
+| `homelab-panel/modules/panel_server.py::server_options()` | Merges the supported optional Waitress keys with Pi starting defaults, trims the bind string, validates positive integer values/port range, rejects unknown keys, and returns a new dict. Runs before worker startup so a typo cannot silently select different settings. It never imports Waitress, starts threads or accesses devices. |
+| `PanelJsonCache._signature()` | Builds the common device/inode/mtime/ctime/size identity from stat or fstat; identifies the actual opened source, including external replacements. |
+| `PanelJsonCache._forget()` | Removes one retained entry and subtracts its source size under the cache lock; keeps LRU eviction/error accounting consistent. |
+| `app.py` configuration block | Resolves optional WEB_SERVER_CONFIG through server_options and STATE_CACHE_CONFIG through the existing PanelJsonCache constructor before workers are created. Older active configs need no migration. |
+| `app.py` direct startup block | Imports Waitress before runtime start, validates existing web auth, starts the MQTT/status runtime once and serves using WEB_SERVER_OPTIONS. The import path preserves existing auth/runtime behavior. |
+| `homelab-controll.service` | Keeps the original service command and deployment placeholders; the comment identifies configurable threads. Settings live in config.py, not unit command-line flags. |
+
+The supported options and their units/defaults are exhaustively listed in README and config.example.py. max_bytes bounds the combined on-disk size of retained JSON sources, not Python heap usage. Oversized sources remain readable; jobs/history limits and prepared/HTML cache bounds retain their own meanings. Disabling JSON reuse does not disable the other cache layers. Dynamic web pages and actions keep private/no-store, and power confirmation still uses live probes.
+
+## `tests/test_pi_runtime.py`
+
+Each check loads the real panel with mocked background I/O and temporary files; no real broker/device/power command is contacted.
+
+| Function | What / why |
+|---|---|
+| `setUp()` | Load the real panel with mocked background I/O and disposable state files. |
+| `source()` | Write a cache source and return its path and exact serialized size. |
+| `test_json_cache_evicts_least_recently_used_file_by_count()` | Warm reads update recency; evicted data reloads without altering disk. |
+| `test_total_source_budget_and_oversized_bypass_preserve_data()` | The combined byte budget is enforced; large files are readable, uncached. |
+| `test_disabled_cache_reopens_sources_and_keeps_no_entries()` | Diagnostic bypass affects JSON reuse only and returns independent reads. |
+| `test_cache_releases_accounting_on_corruption_delete_and_growth()` | Failures and oversized replacements cannot leave stale retained objects. |
+| `test_concurrent_cold_reads_parse_once_and_return_isolated_objects()` | Waitress readers share a parse without exposing mutable cached state. |
+| `test_repeated_runtime_update_skips_write_but_real_changes_persist()` | Repeated boot IDs do not write the SD card or invalidate the dashboard. |
+| `test_noop_does_not_hide_new_missing_or_invalid_runtime_records()` | Absent keys, invalid records and new devices still receive durable writes. |
+| `test_cache_configuration_rejects_invalid_limits()` | Fail before startup for mistyped booleans, nonintegers or invalid budgets. |
+| `test_server_options_validate_and_do_not_mutate_user_config()` | All supported values pass through; unknown/invalid settings fail closed. |
+| `test_direct_start_applies_config_and_imports_server_before_workers()` | The normal app entry uses actual config values and starts each runtime once. |
+| `read()` | Synchronize cold readers so they contend for the production lock. |
+
+The test-only macOS path normalization in test_home_assistant.py uses Path.resolve() before asserting exact action argv, matching the existing production realpath guard. It does not relax containment or executable checks.
+
+The browser fixture creates its real Waitress server from WEB_SERVER_OPTIONS, overriding only the localhost bind and ephemeral port. Its clock check brings the page forward and waits for observed age/countdown movement with a seven-second bound instead of assuming a tick within a fixed sleep. add_clocks() uses a ten-second test-only deadline; production JavaScript and power/job timing are unchanged.
+
+
+## Executable build and runtime paths
+
+| Function / command | What / why |
+|---|---|
+| `shared_modules/runtime.py::project_root(source_file)` | Retains source-relative installation lookup; frozen services use the launcher's absolute `HOMELAB_ROOT`, keeping configs/state/scripts out of temporary extraction storage. |
+| `resource_root(source_file)` | Finds frozen read-only assets under `_MEIPASS` or the source root. The panel explicitly locates its Flask templates/static directory here. |
+| `shared_modules/packaged.py::main(role)` | Parses help/version/root before config I/O; dispatches server, client listener/status, MQTT and shell helpers to existing implementations. Validates external config presence, exports the root/helper executable, restores the system library path for external commands and runs the service once. |
+| `packaging/server.py`, `packaging/client.py` | Small executable entry blocks selecting the role and returning dispatcher status. |
+| `packaging/build.py::main()` | Requires a Linux venv; stages a public-input allow-list in temporary storage, invokes the spec, verifies both versions, copies final executables, writes hashes/platform metadata and cleans intermediates. `--output`, `--help`, `--version` expose build controls. |
+| `packaging/homelab.spec` | Analyzes each service and shared helpers, excludes active `configs`, embeds VERSION and server web assets, and produces two console one-file executables. |
+| `control_helper()` shell function | Routes JSON/history work to the inherited `HOMELAB_HELPER_EXECUTABLE control-helper`, falling back to the shared Python file for source installations. `--` preserves positional text beginning with a dash. |
+| `mqtt_pub()` shell function | Uses that executable's `mqtt` command when provided, otherwise the existing Python publisher; keeps payload on stdin, config credentials off argv and failure propagation. |
+| `shared_modules/control_helpers.py::json_get()` | Existing dotted config lookup moved out of the shell heredoc, shared by source/frozen callers. |
+| `append_history()` | Existing flock, corruption fallback, event classification, cap and atomic replacement moved intact from the shell heredoc. |
+| `history_payload()` | Existing compact-JSON history output and malformed/missing fallback. |
+| `control_helpers.cli_main()` | Parses `json-get`, `append-history`, `history-payload` positional arguments plus top-level help/version; performs no service startup. |
+| `shared_modules/mqtt.py::publish_message()` | Uses `EXECUTABLE mqtt --request-stdin` in a bundle and the original Python command otherwise; retains bounded private-stdin worker protocol. |
+| `python3 -m venv .venv`, `pip install -r dependencies.txt` | Create the ignored build environment and install the pinned runtime/build dependencies. |
+| `HOMELAB_BINARY_DIR=... python -m unittest discover -s tests -v` | Opt into real executable tests alongside the source suite; no real power commands or external MQTT services. |
+| `sha256sum -c SHA256SUMS` | Verify final binaries against their recorded checksums. |
+
+## Packaging regression tests
+
+`tests/test_packaging.py`:
+- `test_source_paths_ignore_frozen_environment()` preserves source-relative behavior.
+- `test_frozen_resources_and_writable_root_are_separate()` distinguishes external state from embedded assets.
+- `test_frozen_publish_dispatch_and_secret_stdin()` checks executable re-entry, timeout and private worker input.
+- `test_moved_helpers_preserve_history_and_json()` checks moved helper semantics, Unicode, bounded history, categories and corrupt-file recovery.
+
+`tests/test_executables.py` (requires `HOMELAB_BINARY_DIR`):
+- `setUp()` creates a temporary source-free installation and resolves built binaries.
+- `run_binary()` executes a bounded CLI check outside the checkout.
+- `test_inspection_missing_config_and_helper_dispatch()` checks CLI and actionable missing-config errors without startup.
+- `test_real_bounded_mqtt_transport()` adapts the existing localhost wire checks through each real binary; nested `publish()` invokes the external config/stdin CLI.
+- `broker()` / nested `serve()` provide a loopback-only acknowledging MQTT peer that never sends control commands.
+- `service()` always terminates test services and checks for startup tracebacks.
+- `test_server_templates_static_auth_and_external_state()` starts frozen Waitress using external config and bundled assets, checks HTTP auth/static/template responses.
+- `test_client_services_and_frozen_shell_bridge()` starts both agent modes, checks MQTT traffic, and invokes shell history helpers with system Python trapped.
