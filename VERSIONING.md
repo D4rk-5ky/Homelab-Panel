@@ -24,6 +24,64 @@ Release ZIPs must exclude generated Python bytecode/cache files and temporary/bu
 
 ---
 
+## 0.0.31 — 2027-01-01
+
+### Retained commands are refused and explained
+
+What you must change:
+
+- **`config.py`:** delete the `"retain"` line in `MQTT_CONFIG`. The panel does not start with it. The `retain` in `HOME_ASSISTANT_CONFIG` stays.
+- Update the panel and every agent.
+
+Fixed:
+
+- The agent ran a retained command at every connection. A shutdown or reboot command that was stored at the broker could run again long after it was meant. Now it runs no retained command at all.
+
+Changed:
+
+- The panel always sends commands without the retained flag, and adds the time as `sent_at`.
+- The agent warns about a refused command in its log and in the device's history in the panel: topic, command, source, job, time of sending, and when it received the same job before. The panel's log explains a retained command on its own topic in the same way.
+- `shared_modules/mqtt.py` refuses `--retain` for a command to `topics.control_power`. An empty payload still clears the topic.
+
+Removed:
+
+- The setting `MQTT_CONFIG["retain"]`.
+- `versioning.md`, the copy of this file.
+
+## 0.0.30 — 2027-01-01
+
+### Only the current version: settings, stored data and code
+
+What you must change:
+
+- **`config.py`:** `WEB_SERVER_CONFIG`, `STATE_CACHE_CONFIG` and `DASHBOARD_JOB_PAGE_SIZE` are now required. Copy them from `config.example.py` if your file does not have them. Keys inside the two groups may still be left out.
+- **`config.py` and `devices.py`:** names that this version does not use now stop the start with an error that lists them. Examples from old versions are `PANEL_TOKEN`, `LOCAL_SCRIPT_PATH` and `json_jobs`; delete them. If `PANEL_TOKEN` was your only protection, turn on `WEB_AUTH_CONFIG`. Your own helper names in `config.py` must be lowercase or start with `_`.
+- **systemd:** the example units use the folder `/opt/homelab-panel`. Installed units are not changed. If you copy the new examples, set your own paths.
+- Use the same version of the panel and every agent.
+
+Changed:
+
+- Add `modules/panel_config.py` with `check_settings()`. In 0.0.29 an outdated or misspelled setting was ignored without a message. A config that still had `PANEL_TOKEN` and no web login gave an open panel.
+- The agent's command listener now reports commands in `config.json` that it cannot run, such as the old form `"name": "script.sh"`. They were already refused, but only as "Unknown command" when used.
+- The example systemd units pointed to an older folder layout and could not start the current files.
+
+Removed:
+
+- Silent defaults for settings that older config files did not have.
+- The history field `archived_at`, a copy of `timestamp`, and the fallbacks for history records without a severity or job status. Existing history files still work; the extra field in old records is ignored.
+- Values that nothing read: `latest_job`, `remote_result`, `origin`, the agent's `queued_at` timer, the result of `initialize_boot_state()`, and `TOPIC_POWER` in the shell library, which started a Python process for nothing at every power action.
+- Branches that could not be reached: a third Paho disconnect form, and browsers without `ResizeObserver`.
+- `VALIDATION.md`, a test report about older versions.
+
+Kept on purpose: Paho MQTT 1.x and 2.x, use without JavaScript, macOS ping, and running from source or as executables.
+
+Tests:
+
+- The simulated tests need only Python. `tests/simulated.py` stands in for Flask, Jinja, Waitress and Paho; a guard protects the computer.
+- Add optional virtual machine tests in `tests/vm/`. They use the real packages (newest and oldest supported), a real browser, and build and test the executables. `test_executables.py` and `dashboard_browser.cjs` moved there.
+- Fix two timing faults in the older tests: `test_executables.py` could not try again when the server was not listening yet, and `dashboard_browser.cjs` could scroll in the one frame in which the page ignores scrolling after it has redrawn the job list.
+- Rebuild the Linux x86_64 executables.
+
 ## 0.0.29 — 2026-12-01
 
 ### Native Linux executable builds

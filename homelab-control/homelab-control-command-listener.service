@@ -7,8 +7,8 @@ Wants=network-online.target
 Type=simple
 User=root
 Group=root
-WorkingDirectory=/opt/homelab-control-example-server
-ExecStart=/usr/bin/python3 /opt/homelab-control-example-server/homelab_control_command_listener.py
+WorkingDirectory=/opt/homelab-panel/homelab-control
+ExecStart=/usr/bin/python3 /opt/homelab-panel/homelab-control/homelab_control_command_listener.py
 Restart=always
 RestartSec=5
 

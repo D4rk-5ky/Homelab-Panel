@@ -1,48 +1,13 @@
 """Offline panel/HA regression checks for the current configuration/protocol."""
-import contextlib
 import copy
-import importlib.util
-import io
-import importlib
 import json
 from pathlib import Path
 import sys
 import tempfile
-import types
 import unittest
 from unittest.mock import patch
 
-import paho.mqtt.client as mqtt
-
-
-ROOT = Path(__file__).resolve().parents[1]
-
-
-def load_panel():
-    """Load the real Flask entry point with example configs and no background I/O."""
-    # Keep production module identities available after patch.dict restores sys.modules.
-    # Several tests patch callbacks through the owning class's __module__.
-    for directory in (ROOT, ROOT / "homelab-panel"):
-        if str(directory) not in sys.path:
-            sys.path.insert(0, str(directory))
-    for name in ("modules.panel_actions", "modules.panel_mqtt", "modules.panel_home_assistant"):
-        importlib.import_module(name)
-    modules = {}
-    config_package = types.ModuleType("configs")
-    config_package.__path__ = []
-    modules["configs"] = config_package
-    for name, filename in (("configs.config", "config.example.py"), ("configs.devices", "devices.example.py")):
-        module = types.ModuleType(name)
-        path = ROOT / "homelab-panel" / "configs" / filename
-        exec(compile(path.read_text(), str(path), "exec"), module.__dict__)
-        modules[name] = module
-    path = ROOT / "homelab-panel/app.py"
-    spec = importlib.util.spec_from_file_location("homelab_panel_test", path)
-    panel = importlib.util.module_from_spec(spec)
-    modules[spec.name] = panel
-    with patch.dict(sys.modules, modules), patch("threading.Thread.start"), patch.object(mqtt, "Client"), contextlib.redirect_stdout(io.StringIO()):
-        spec.loader.exec_module(panel)
-    return panel
+from support import load_panel
 
 
 class HomeAssistantTests(unittest.TestCase):
@@ -209,7 +174,7 @@ class HomeAssistantTests(unittest.TestCase):
         self.assertNotIn(("ha/custom/status", 1), self.panel.MQTT_RUNTIME.subscription_topics())
 
     def test_confirmation_title_placeholder_resolves_and_is_js_safe(self):
-        self.assertEqual(self.panel.resolve_confirmation_text("Sluk '$TITLE'?", "Zotac RI531"), "Sluk 'Zotac RI531'?")
+        self.assertEqual(self.panel.resolve_confirmation_text("Sluk '$TITLE'?", "Example Server"), "Sluk 'Example Server'?")
         device = self.panel.REMOTE_DEVICES["example_server"]
         device["title"] = "O'Brien Node"
         device["wol"]["confirm"] = "Tænd '$TITLE'?"

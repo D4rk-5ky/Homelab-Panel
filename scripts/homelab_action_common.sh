@@ -35,6 +35,7 @@ load_control_status() {
     if [[ "$(id -u)" -eq 0 && -f "${CONTROL_LIB}" && -f "${CONTROL_CONFIG}" ]]; then
         # shellcheck source=/dev/null
         source "${CONTROL_LIB}"
+        # shellcheck disable=SC2034  # Read by the scripts that source this file.
         CONTROL_STATUS_ENABLED=1
     fi
 }

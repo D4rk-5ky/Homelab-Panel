@@ -5,6 +5,7 @@ import threading
 import time
 from datetime import datetime
 
+from shared_modules.commands import command_details, retained_warning
 from shared_modules.mqtt import MqttClient
 
 
@@ -152,7 +153,7 @@ class PanelMqttRuntime:
         previous_payload = self.set_state(topic, payload, retain=retain, qos=qos)
         if panel_control_topic and topic == panel_control_topic:
             if retain:
-                print("Homelab-panel control rejected: retained control messages are not executed", flush=True)
+                print(f"WARNING: {retained_warning(topic, command_details(payload))}", flush=True)
                 return
             handler = self._process_panel_control_message()
             threading.Thread(target=handler, args=(payload,), daemon=True).start()

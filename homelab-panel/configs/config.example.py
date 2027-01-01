@@ -7,11 +7,11 @@
 WOL_BROADCAST = "255.255.255.255"
 
 # One process; two request threads are a starting point for the single-core Pi.
-# These optional dictionaries may be omitted from existing active configs.
+# Keys left out of WEB_SERVER_CONFIG and STATE_CACHE_CONFIG use the values shown here.
 # Restart after edits. These are config keys, not app.py command-line flags.
 WEB_SERVER_CONFIG = {
     "host": "0.0.0.0",       # All IPv4 interfaces; use 127.0.0.1 behind a local proxy.
-    "port": 5000,            # Integer 1..65535; preserve the existing panel URL.
+    "port": 5000,            # Integer 1..65535; part of the panel URL.
     "threads": 2,            # Positive integer; increase if waiting commands block polls.
     "connection_limit": 32,  # Maximum active channels; not the request-thread count.
     "backlog": 64,           # Pending TCP connections waiting in the OS listen queue.
@@ -38,9 +38,8 @@ MQTT_CONFIG = {
     "user": "",
     "pass": "",
     # Paho-publisherens QoS for remote kommandoer: 0, 1 eller 2.
+    # Kommandoer sendes aldrig retained, så de ikke genafspilles efter reconnect.
     "qos": 0,
-    # Kommandoer må ikke være retained, så de ikke genafspilles efter reconnect.
-    "retain": False,
     "client_id_panel_status": "homelab-panel-status",
     "panel_control_topic": "homelab-panel/control",
     # Debug only: log full incoming telemetry payloads (including jobs/history).
@@ -105,5 +104,5 @@ PANEL_HISTORY_MAX_ENTRIES = 500
 PANEL_JOB_MAX_ENTRIES = 100
 
 # Initial jobs per device and each older-job loading step; does not trim storage.
-# Optional in existing configs; default 5, minimum 1, capped by PANEL_JOB_MAX_ENTRIES.
+# Minimum 1, capped by PANEL_JOB_MAX_ENTRIES.
 DASHBOARD_JOB_PAGE_SIZE = 5

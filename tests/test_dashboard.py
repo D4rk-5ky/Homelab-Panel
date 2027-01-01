@@ -6,11 +6,10 @@ from pathlib import Path
 import runpy
 import sys
 import tempfile
-import types
 import unittest
 from unittest.mock import patch
 
-from test_home_assistant import ROOT, load_panel
+from support import ROOT, example_configs, load_panel
 
 
 class DashboardTests(unittest.TestCase):
@@ -162,17 +161,7 @@ class DashboardTests(unittest.TestCase):
         self.assertIn("&lt;script&gt;", data["jobs"])
 
     def test_script_entry_uses_waitress_once_instead_of_development_server(self):
-        package = types.ModuleType("configs")
-        package.__path__ = []
-        fixtures = {"configs": package}
-        for name, filename in (("configs.config", "config.example.py"), ("configs.devices", "devices.example.py")):
-            module = types.ModuleType(name)
-            exec((ROOT / "homelab-panel/configs" / filename).read_text(), module.__dict__)
-            # Existing active configs may omit the optional paging setting.
-            for optional in ("DASHBOARD_JOB_PAGE_SIZE", "WEB_SERVER_CONFIG", "STATE_CACHE_CONFIG"):
-                module.__dict__.pop(optional, None)
-            fixtures[name] = module
-        with patch.dict(sys.modules, fixtures), patch.object(sys, "argv", ["app.py"]), patch("threading.Thread.start"), \
+        with patch.dict(sys.modules, example_configs()), patch.object(sys, "argv", ["app.py"]), patch("threading.Thread.start"), \
              patch("paho.mqtt.client.Client"), patch("waitress.serve") as serve, \
              patch("flask.Flask.run") as development, contextlib.redirect_stdout(io.StringIO()):
             runpy.run_path(str(ROOT / "homelab-panel/app.py"), run_name="__main__")
@@ -375,7 +364,7 @@ class DashboardTests(unittest.TestCase):
         with patch("builtins.print") as log:
             runtime._message(self.panel.MQTT_CONFIG["panel_control_topic"], "unsafe retained command", True, 0)
             runtime._disconnected("test disconnect")
-        self.assertTrue(any("retained control" in str(call) for call in log.call_args_list))
+        self.assertTrue(any("Retained command was not run" in str(call) for call in log.call_args_list))
         self.assertTrue(any("disconnected" in str(call) for call in log.call_args_list))
 
     def test_prepared_cache_build_is_serialized_across_threads(self):

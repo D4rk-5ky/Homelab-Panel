@@ -30,3 +30,7 @@ build/
 dist/
 .pyinstaller/
 # Final reviewed binaries under executables/ are intentionally tracked.
+
+# Tests, virtual machines and release archives
+.work/
+*.zip

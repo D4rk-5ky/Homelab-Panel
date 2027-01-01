@@ -232,16 +232,12 @@
       if (['ArrowDown', 'PageDown', 'End'].includes(event.key) && atBottom()) requestMoreJobs(deviceId);
     });
     fitFiveJobs(list);
-    if ('ResizeObserver' in window) {
-      let previousWidth;
-      new ResizeObserver(([entry]) => {
-        if (entry.contentRect.width === previousWidth) return;
-        previousWidth = entry.contentRect.width;
-        fitFiveJobs(list);
-      }).observe(list);
-    } else {
-      window.addEventListener('resize', () => fitFiveJobs(list));
-    }
+    let previousWidth;
+    new ResizeObserver(([entry]) => {
+      if (entry.contentRect.width === previousWidth) return;
+      previousWidth = entry.contentRect.width;
+      fitFiveJobs(list);
+    }).observe(list);
   });
   document.addEventListener('visibilitychange', () => {
     clearTimeout(timer);

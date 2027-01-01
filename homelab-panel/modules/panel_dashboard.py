@@ -38,7 +38,7 @@ class PanelDashboardCache:
         for device_id, device in devices.items():
             status = statuses[device_id]
             status_view = {key: value for key, value in status.items()
-                           if key not in {"jobs", "active_jobs", "latest_job"}}
+                           if key not in {"jobs", "active_jobs"}}
             status_view["active_job_count"] = len(status["active_jobs"])
             cards = self._cards.setdefault(device_id, {})
             for kind, view in (("status", status_view), ("jobs", status["jobs"])):

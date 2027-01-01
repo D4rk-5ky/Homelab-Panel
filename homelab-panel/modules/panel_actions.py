@@ -358,14 +358,14 @@ class PanelActionManager:
             return False, f"Ufuldstændig MQTT-konfiguration for handling '{command}'"
 
         wire_payload = json.dumps(
-            {"command": payload, "job_id": job_id, "source": source},
+            {"command": payload, "job_id": job_id, "source": source,
+             "sent_at": datetime.now().astimezone().isoformat(timespec="seconds")},
             ensure_ascii=False,
             separators=(",", ":"),
         )
         cfg = self._mqtt_config()
-        ok, message = publish_message(
-            cfg, topic, wire_payload, qos=int(cfg["qos"]), retain=bool(cfg["retain"])
-        )
+        # Never retained: the broker would send the command again when the device reconnects.
+        ok, message = publish_message(cfg, topic, wire_payload, qos=int(cfg["qos"]), retain=False)
         if ok:
             return True, f"MQTT command '{payload}' sendt til '{topic}'"
         return False, message

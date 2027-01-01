@@ -81,12 +81,7 @@ class MqttClient:
     def _handle_disconnect(self, client, userdata, *callback_args):
         # Paho 1.x callback API: (client, userdata, rc)
         # Paho 2.x VERSION2 API: (client, userdata, disconnect_flags, reason_code, properties)
-        if len(callback_args) == 1:
-            reason_code = callback_args[0]
-        elif len(callback_args) >= 3:
-            reason_code = callback_args[-2]
-        else:
-            reason_code = callback_args[-1] if callback_args else 0
+        reason_code = callback_args[0] if len(callback_args) == 1 else callback_args[1]
         self.connected = False
         if self.on_disconnect:
             self.on_disconnect(str(reason_code))
@@ -294,7 +289,8 @@ def cli_main() -> int:
     parser.add_argument(
         "--retain",
         action="store_true",
-        help="retain telemetry at the broker (default: off); never use for commands",
+        help=("retain telemetry at the broker (default: off); refused for commands to "
+              "topics.control_power, except an empty payload, which clears the topic"),
     )
     parser.add_argument(
         "--timeout",
@@ -318,12 +314,16 @@ def cli_main() -> int:
         parser.error("--topic is required with --config")
     try:
         with open(args.config, encoding="utf-8") as handle:
-            settings = json.load(handle)["mqtt"]
+            config = json.load(handle)
+        settings, payload = config["mqtt"], sys.stdin.read()
+        # An empty retained message clears the topic, so that stays possible.
+        if args.retain and payload and args.topic == config.get("topics", {}).get("control_power"):
+            raise ValueError("commands must not be retained; leave out --retain")
         if not isinstance(settings, dict):
             raise ValueError("Config mqtt section must be an object")
-        ok, message = publish_message(settings, args.topic, sys.stdin.read(), qos=args.qos,
+        ok, message = publish_message(settings, args.topic, payload, qos=args.qos,
                                       retain=args.retain, timeout=args.timeout)
-    except (OSError, ValueError, KeyError, TypeError) as exc:
+    except (OSError, ValueError, KeyError, TypeError, AttributeError) as exc:
         print(f"MQTT configuration/input error: {exc}", file=sys.stderr)
         return 1
     print(message, file=sys.stdout if ok else sys.stderr)

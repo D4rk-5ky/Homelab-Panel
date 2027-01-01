@@ -29,6 +29,12 @@ if __name__ == "__main__":
     parse_service_cli('Run Homelab Panel in one Waitress process. Defaults: 0.0.0.0:5000, two request threads. Configure WEB_SERVER_CONFIG and STATE_CACHE_CONFIG in homelab-panel/configs/config.py; device buttons live in devices.py. Run with no arguments to start.')
 
 from flask import Flask, render_template, redirect, url_for, flash, request, session, jsonify
+from configs import config as panel_config, devices as panel_devices
+from modules.panel_config import check_settings
+
+# Before anything starts: missing, misspelled and outdated settings must not be ignored.
+check_settings(panel_config, panel_devices)
+
 from configs.config import (
     WOL_BROADCAST,
     MQTT_CONFIG,
@@ -39,15 +45,16 @@ from configs.config import (
     PAGE_REFRESH_SECONDS,
     PANEL_HISTORY_MAX_ENTRIES,
     PANEL_JOB_MAX_ENTRIES,
+    DASHBOARD_JOB_PAGE_SIZE,
+    WEB_SERVER_CONFIG,
+    STATE_CACHE_CONFIG,
 )
 from configs.devices import REMOTE_DEVICES, LOCAL_SERVER
-from configs import config as panel_config
 
 PANEL_HISTORY_MAX_ENTRIES = max(1, int(PANEL_HISTORY_MAX_ENTRIES))
 STATUS_MONITOR_INTERVAL_SECONDS = max(2, int(STATUS_MONITOR_INTERVAL_SECONDS))
 PANEL_JOB_MAX_ENTRIES = max(1, int(PANEL_JOB_MAX_ENTRIES))
-DASHBOARD_JOB_PAGE_SIZE = max(1, min(PANEL_JOB_MAX_ENTRIES,
-    int(getattr(panel_config, "DASHBOARD_JOB_PAGE_SIZE", 5))))
+DASHBOARD_JOB_PAGE_SIZE = max(1, min(PANEL_JOB_MAX_ENTRIES, int(DASHBOARD_JOB_PAGE_SIZE)))
 
 # Keep the Flask entry point focused on web/state orchestration. Project-specific
 # implementations live under homelab-panel/modules while this entry point remains
@@ -59,11 +66,9 @@ from modules.panel_cache import PanelJsonCache, PanelJobsCache
 from modules.panel_dashboard import PanelDashboardCache
 from modules.panel_server import server_options
 
-# Optional settings preserve existing active configuration files. Validate before
-# constructing workers; misspelled options must not silently select defaults.
-WEB_SERVER_OPTIONS = server_options(getattr(panel_config, "WEB_SERVER_CONFIG", None))
-STATE_CACHE_OPTIONS = getattr(panel_config, "STATE_CACHE_CONFIG", {})
-if not isinstance(STATE_CACHE_OPTIONS, dict):
+# Validate before constructing workers; keys left out use the documented defaults.
+WEB_SERVER_OPTIONS = server_options(WEB_SERVER_CONFIG)
+if not isinstance(STATE_CACHE_CONFIG, dict):
     raise ValueError("STATE_CACHE_CONFIG must be a dictionary")
 
 SCRIPTS_DIR = os.path.join(PROJECT_ROOT, "scripts")
@@ -91,7 +96,7 @@ PANEL_JOBS_LOCK = threading.Lock()
 BACKGROUND_MONITOR_STARTED = False
 BACKGROUND_MONITOR_LOCK = threading.Lock()
 REMOTE_JOB_EVENT_SEEN = set()
-JSON_FILE_CACHE = PanelJsonCache(**STATE_CACHE_OPTIONS)
+JSON_FILE_CACHE = PanelJsonCache(**STATE_CACHE_CONFIG)
 JOBS_CACHE = PanelJobsCache()
 DASHBOARD_CACHE = PanelDashboardCache(render_template, DASHBOARD_JOB_PAGE_SIZE)
 
@@ -358,7 +363,7 @@ def history_contains_event(device_id: str, job_id: str, status: str, timestamp: 
     for item in get_panel_history(device_id):
         if (
             str(item.get("job_id", "")) == job_id
-            and str(item.get("job_status", item.get("result", ""))) == status
+            and str(item.get("job_status", "")) == status
             and str(item.get("timestamp", "")) == timestamp
         ):
             return True
@@ -381,7 +386,6 @@ def record_device_event(
     when = timestamp or datetime.now().isoformat(timespec="seconds")
     record = {
         "timestamp": when,
-        "archived_at": when,
         "command": command,
         "result": result,
         "message": message,
@@ -485,6 +489,7 @@ def result_to_danish(payload: str | None) -> str:
         "confirming": "Bekræfter",
         "timed_out": "Timeout",
         "cancelled": "Annulleret",
+        "rejected": "Afvist",
         "sent": "Afsendt",
         "success": "Succes",
         "failure": "Fejl",
@@ -560,10 +565,6 @@ def handle_device_power_transition(topic: str, previous_payload: str | None, pay
             clear_panel_action_state(device_id)
 
 
-def history_timestamp_sort_key(entry: dict) -> str:
-    return str(entry.get("timestamp") or entry.get("archived_at") or "")
-
-
 def record_panel_action(
     device_id: str,
     command: str,
@@ -579,7 +580,6 @@ def record_panel_action(
     device = REMOTE_DEVICES[device_id]
     record = {
         "timestamp": event_timestamp,
-        "archived_at": event_timestamp,
         "command": command,
         "result": "sent" if ok else "failure",
         "message": f"{source}: {message}",
@@ -619,54 +619,35 @@ def get_remote_command_state_received_at(status_cfg: dict, *, mqtt_states=None) 
     return received_at
 
 
+def history_entry(item: dict, source: str, event_type: str) -> dict:
+    """Prepare one stored or received event for the history page."""
+    return {
+        "timestamp": str(item.get("timestamp") or "Ukendt"),
+        "command": command_to_danish(str(item.get("command") or "")),
+        "result": result_to_danish(str(item.get("result") or "").lower() or None),
+        "message": str(item.get("message") or "Ingen"),
+        "source": str(item.get("source") or source),
+        "category": str(item.get("category") or "command").lower(),
+        "event_type": str(item.get("event_type") or event_type),
+        "severity": str(item.get("severity") or "info"),
+        "job_id": str(item.get("job_id") or ""),
+        "duration_seconds": item.get("duration_seconds"),
+    }
+
+
 def get_device_history(device_id: str, device: dict) -> list[dict]:
-    entries = []
     history_topic = str(device.get("status", {}).get("history_topic", "")).strip()
+    payload, _ = MQTT_RUNTIME.get_payload_and_age(history_topic)
+    try:
+        remote_items = json.loads(payload) if payload else []
+    except ValueError:
+        remote_items = []
+    if not isinstance(remote_items, list):
+        remote_items = []
 
-    if history_topic:
-        payload, _ = MQTT_RUNTIME.get_payload_and_age(history_topic)
-        if payload:
-            try:
-                raw_entries = json.loads(payload)
-            except (TypeError, ValueError, json.JSONDecodeError):
-                raw_entries = []
-
-            if isinstance(raw_entries, list):
-                for item in raw_entries:
-                    if not isinstance(item, dict):
-                        continue
-                    entries.append({
-                        "timestamp": str(item.get("timestamp") or item.get("archived_at") or "Ukendt"),
-                        "archived_at": str(item.get("archived_at") or "Ukendt"),
-                        "command": command_to_danish(str(item.get("command") or "")),
-                        "result": result_to_danish(str(item.get("result") or "").lower() or None),
-                        "message": str(item.get("message") or "Ingen"),
-                        "source": str(item.get("source") or "Remote enhed"),
-                        "category": str(item.get("category") or "command").lower(),
-                        "event_type": str(item.get("event_type") or "command_status"),
-                        "severity": str(item.get("severity") or ("error" if str(item.get("result", "")).lower() == "failure" else "info")),
-                        "job_id": str(item.get("job_id") or ""),
-                        "job_status": str(item.get("job_status") or ""),
-                        "duration_seconds": item.get("duration_seconds"),
-                    })
-
-    for item in get_panel_history(device_id):
-        entries.append({
-            "timestamp": str(item.get("timestamp") or item.get("archived_at") or "Ukendt"),
-            "archived_at": str(item.get("archived_at") or "Ukendt"),
-            "command": command_to_danish(str(item.get("command") or "")),
-            "result": result_to_danish(str(item.get("result") or "").lower() or None),
-            "message": str(item.get("message") or "Ingen"),
-            "source": str(item.get("source") or "Homelab Panel"),
-            "category": str(item.get("category") or "command").lower(),
-            "event_type": str(item.get("event_type") or "event"),
-            "severity": str(item.get("severity") or ("error" if str(item.get("result", "")).lower() == "failure" else "info")),
-            "job_id": str(item.get("job_id") or ""),
-            "job_status": str(item.get("job_status") or ""),
-            "duration_seconds": item.get("duration_seconds"),
-        })
-
-    entries.sort(key=history_timestamp_sort_key, reverse=True)
+    entries = [history_entry(item, "Remote enhed", "command_status") for item in remote_items if isinstance(item, dict)]
+    entries += [history_entry(item, "Homelab Panel", "event") for item in get_panel_history(device_id)]
+    entries.sort(key=lambda entry: entry["timestamp"], reverse=True)
     return entries
 
 
@@ -784,7 +765,6 @@ def build_device_status(device_id: str, device: dict, ping_ok: bool, *, inputs=N
     jobs = combined_device_jobs(device_id, device,
         panel_jobs=inputs["jobs"] if inputs is not None else None, mqtt_states=states, now=now)
     active_jobs = [job for job in jobs if active_job_status(str(job.get("status", "")).lower())]
-    latest_job = jobs[0] if jobs else {}
 
     power_state = MQTT_RUNTIME.get_state(power_topic) if states is None else states.get(power_topic)
     return {
@@ -812,7 +792,6 @@ def build_device_status(device_id: str, device: dict, ping_ok: bool, *, inputs=N
         "expected_state_reason": str(runtime.get("expected_state_reason", "")),
         "jobs": jobs,
         "active_jobs": active_jobs,
-        "latest_job": latest_job,
         "wol_active": inputs["wol"].get(device_id, False) if inputs is not None else ACTION_MANAGER.wol_job_active(device_id),
     }
 
@@ -1109,7 +1088,6 @@ def process_remote_jobs_message(topic: str, payload: str) -> None:
                 finished_at=str(job.get("finished_at") or ""),
                 runtime_seconds=runtime,
                 message=message,
-                remote_result=True,
             )
 
 

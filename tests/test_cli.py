@@ -10,10 +10,10 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-ROOT = Path(__file__).resolve().parents[1]
-VERSION = (ROOT / 'VERSION').read_text().strip()
-sys.path.insert(0, str(ROOT))
+from support import ROOT
 from shared_modules import mqtt
+
+VERSION = (ROOT / 'VERSION').read_text().strip()
 
 
 class CliTests(unittest.TestCase):
@@ -78,7 +78,7 @@ class CliTests(unittest.TestCase):
                     continue
                 for args in (['-h'], ['--help'], ['--version'], ['--unsupported'], ['unexpected'], ['--help', 'unexpected']):
                     with self.subTest(path=path.name, args=args):
-                        result = subprocess.run(['bash', str(path), *args], cwd='/tmp', env=env,
+                        result = subprocess.run(['bash', str(path), *args], cwd=directory, env=env,
                                                 capture_output=True, text=True, timeout=5)
                         self.assertEqual(result.returncode, 0 if len(args) == 1 and args[0] in ('-h', '--help', '--version') else 2, result.stderr)
                         self.assertFalse(capture.exists(), 'Inspection entered setup or power operation')
@@ -105,7 +105,7 @@ class CliTests(unittest.TestCase):
                 for uid in ('0', '1000'):
                     for rc in ('0', '7'):
                         with self.subTest(script=name, uid=uid, rc=rc):
-                            result = subprocess.run(['bash', str(root / 'scripts' / name)], cwd='/tmp',
+                            result = subprocess.run(['bash', str(root / 'scripts' / name)], cwd=directory,
                                                     env={**env, 'FAKE_UID': uid, 'POWER_RC': rc},
                                                     capture_output=True, text=True, timeout=5)
                             self.assertEqual(result.returncode, 0 if rc == '0' else 1, result.stderr)

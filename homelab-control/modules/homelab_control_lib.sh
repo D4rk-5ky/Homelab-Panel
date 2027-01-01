@@ -28,7 +28,6 @@ json_get() {
     control_helper json-get -- "$CONFIG_FILE" "$1"
 }
 
-TOPIC_POWER="$(json_get topics.status_power)"
 TOPIC_ACTION="$(json_get topics.status_action)"
 TOPIC_LAST_COMMAND="$(json_get topics.status_last_command)"
 TOPIC_LAST_RESULT="$(json_get topics.status_last_result)"

@@ -1,8 +1,8 @@
 # Build and run the executables
 
-Version **0.0.29** provides `homelab-panel-server` and `homelab-control-client`.
+Version **0.0.31** provides `homelab-panel-server` and `homelab-control-client`.
 The client has two service modes: `listener` and `status`. Run them as separate
-processes, just like the original Python services.
+processes, just like the Python services.
 
 ## Target platform
 
@@ -58,17 +58,17 @@ promised across hosts or toolchains.
 ## Verify a build
 
 ```bash
-HOMELAB_BINARY_DIR="$PWD/executables/linux-$(uname -m)" \
-  .venv/bin/python -m unittest discover -s tests -v
+HOMELAB_REAL_LIBRARIES=yes HOMELAB_BINARY_DIR="$PWD/executables/linux-$(uname -m)" \
+  .venv/bin/python -m unittest discover -s tests/vm -v
 cd "executables/linux-$(uname -m)"
 sha256sum -c SHA256SUMS
 ```
 
 The executable tests use temporary configs, localhost HTTP/MQTT peers and no power
 actions. They check both client services, server web assets/authentication, helper
-routing and bounded MQTT publishing including failed acknowledgements. The source
-regressions retain mocked power-command checks. Without `HOMELAB_BINARY_DIR`, the
-four executable tests skip; the source tests still run. These checks do not replace
+routing and bounded MQTT publishing including failed acknowledgements. Without
+`HOMELAB_BINARY_DIR` they are skipped. `tests/vm/vm.sh run` builds and tests the
+executables in a virtual machine instead; see `tests/vm/README.md`. These checks do not replace
 testing your actual broker, devices, sudo policy or systemd installation.
 
 ## Configure and run
@@ -110,8 +110,8 @@ root: the panel's Python config files execute Python code, as in source installa
 Run exactly one server and one of each selected client service per installation.
 
 Both executables also expose `mqtt --help` and `control-helper --help`. MQTT keeps
-credentials in config/stdin, and its worker retains the existing hard timeout and
-no-retry behavior. Services automatically set `HOMELAB_HELPER_EXECUTABLE` for their
+credentials in config/stdin, and its worker has a hard timeout and
+does not retry. Services automatically set `HOMELAB_HELPER_EXECUTABLE` for their
 child shell scripts. For manual shell actions without system Python, export that
 variable as the absolute path to the executable **in the environment running the
 action** (sudo may discard it). Source-only shell callers still use system `python3`.
@@ -131,7 +131,7 @@ ExecStart=/opt/homelab-panel/executables/linux-x86_64/homelab-control-client --r
 ExecStart=/opt/homelab-panel/executables/linux-x86_64/homelab-control-client --root /opt/homelab-panel status
 ```
 
-Use only the matching line in each unit. Keep the existing root/non-root execution
+Use only the matching line in each unit. Keep the root/non-root execution
 choices and restricted sudo policy described in README. Run `sudo systemctl daemon-reload`
 after editing units, then restart the services used on that host. One-file binaries
 unpack libraries into temporary storage on startup; provide writable, executable

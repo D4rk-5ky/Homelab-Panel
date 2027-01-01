@@ -1,6 +1,6 @@
 # Homelab Panel
 
-Current packaged version: **0.0.29**. Inspect it with `python3 homelab-panel/app.py --version`.
+Current packaged version: **0.0.31**. Inspect it with `python3 homelab-panel/app.py --version`.
 
 Homelab Panel monitors and controls homelab devices through a Flask webpage served by Waitress and MQTT. It supports Wake-on-LAN, configured remote jobs, local shutdown/reboot controls, device history, and optional automatic Home Assistant buttons. The dashboard loads once and updates changed status/job cards through small JSON requests.
 
@@ -8,7 +8,7 @@ Homelab Panel monitors and controls homelab devices through a Flask webpage serv
 - `homelab-control/`: optional agent on each remote Linux host; keeps its JSON configuration in `configs/`, its reusable shell helper in `modules/`, runs explicitly allowed scripts, and publishes status/results.
 - `shared_modules/`: generic code that is genuinely reused by both components; MQTT transport and common CLI inspection/version handling.
 - `scripts/`: shared Linux shutdown/reboot scripts and their common helper.
-- `tests/`: regression checks for Home Assistant, command dispatch, and Paho publishing; protocol tests use localhost only.
+- `tests/`: simulated checks that need only Python; `tests/vm/`: optional checks with the real packages, a browser and the executables in a virtual machine.
 
 ### Panel code layout
 
@@ -23,11 +23,13 @@ The panel is intentionally split by responsibility without turning every helper 
 | `homelab-panel/modules/panel_mqtt.py` | Panel-specific MQTT behavior only: topic selection, receive cache, diagnostics, HA birth handling, control/status/job dispatch, and panel event hooks; it uses the shared `MqttClient`/publisher instead of implementing Paho transport |
 | `homelab-panel/modules/panel_home_assistant.py` | Home Assistant MQTT Discovery documents, local/remote buttons, HA availability snapshots, and per-device state payloads |
 | `homelab-panel/modules/panel_cache.py` | Thread-safe JSON cache with LRU/file/source-byte bounds, plus merged-job caches; state-file replacements invalidate cached data |
+| `homelab-panel/modules/panel_config.py` | Compares `config.py` and `devices.py` with the settings this version uses; stops the start with one clear error about missing, misspelled or outdated names |
 | `homelab-panel/modules/panel_server.py` | Validates the supported Waitress settings before background workers start |
 | `homelab-panel/modules/panel_dashboard.py` | One prepared shared status snapshot with source/deadline invalidation, escaped status cards, lazily rendered job rows, and per-browser revision deltas |
 | `homelab-panel/static/dashboard.js` | Serialized polling/older-job reads, local age/countdown labels, actions, connection errors, scroll preservation, and hidden-tab pause |
 | `shared_modules/cli.py` | Shared service CLI parsing and version reporting from root `VERSION`; inspection exits before service startup |
-| `shared_modules/mqtt.py` | The single generic MQTT implementation for both components: common `MqttClient` lifecycle/subscriptions/decoded callbacks/publish/stop behavior, auth/Last Will/reconnect setup, topic derivation, bounded one-shot publishing, and the standalone MQTT CLI |
+| `shared_modules/commands.py` | The warning about retained commands, used by both components |
+| `shared_modules/mqtt.py` | The single generic MQTT implementation for both components: common `MqttClient` lifecycle/subscriptions/decoded callbacks/publish/stop behavior, auth/Last Will/reconnect setup, bounded one-shot publishing, and the standalone MQTT CLI |
 
 `app.py` remains the owner of persistent panel history/jobs/runtime state because those concerns are tightly coupled to status evaluation and the web views. Generic MQTT transport is implemented once in root `shared_modules/mqtt.py` and is imported independently by both `homelab-panel` and `homelab-control`; neither component imports the other component's modules. The integration/action modules receive callbacks/providers from `app.py` instead of duplicating that state. Panel configuration is loaded from `homelab-panel/configs/`; remote-agent configuration is loaded from `homelab-control/configs/`. Project-specific reusable implementations live under each component's `modules/` directory while entry points stay directly executable. The layout keeps configuration, routes, action allow-lists, and state ownership explicit.
 
@@ -51,7 +53,7 @@ The panel is intentionally split by responsibility without turning every helper 
    }
    ```
 
-3. Set the broker/credentials in `MQTT_CONFIG`. Keep `panel_control_topic` nonempty and `MQTT_CONFIG["retain"] = False`.
+3. Set the broker/credentials in `MQTT_CONFIG`. Keep `panel_control_topic` nonempty.
 4. Configure your webpage buttons in `homelab-panel/configs/devices.py` and restart Homelab Panel. No separate Home Assistant YAML is required for each button.
 5. In Home Assistant, open **Settings → Devices & services → MQTT** to find the devices and their button entities. You can add these entities to your chosen dashboard; discovery does not edit an existing custom dashboard layout.
 
@@ -64,7 +66,7 @@ The following controls are created automatically:
 | Every `REMOTE_DEVICES[...]["mqtt_controls"]["buttons"]` entry | Same configured label, under the remote device |
 | Every `LOCAL_SERVER["buttons"]` entry | Same configured label, under a separate device named from required `LOCAL_SERVER["name"]` |
 
-Local buttons act on **the machine running Homelab Panel**. Remote buttons retain their existing remote-device routing. Local and remote buttons can have the same ID without sharing an entity. Navigation, history filters, login, and logout are webpage controls rather than device action entities.
+Local buttons act on **the machine running Homelab Panel**. Remote buttons act on their own device. Local and remote buttons can have the same ID without sharing an entity. Navigation, history filters, login, and logout are webpage controls rather than device action entities.
 
 The cancel-WoL entity remains registered in Home Assistant; it only cancels an active WoL job. The webpage displays its cancel button only while a job is active. A Home Assistant press uses the same application action as the webpage, but the webpage's JavaScript confirmation dialog is not transferred to Home Assistant. Delayed shutdown/reboot scripts still schedule their action one minute later, and cancellation remains available.
 
@@ -119,7 +121,13 @@ chmod +x scripts/*.sh
 
 The active configuration locations are exact: `homelab-panel/configs/config.py`, `homelab-panel/configs/devices.py`, and (when the agent is used) `homelab-control/configs/config.json`. Other config locations are not read.
 
-The optional `WEB_SERVER_CONFIG` and `STATE_CACHE_CONFIG` dictionaries may be omitted from existing active configs; the documented defaults apply. Do not overwrite your active configs when upgrading. Review all available options in the examples; Home Assistant status-topic keys are required when discovery is enabled. Active configs and runtime state/logs are ignored by Git and omitted from clean release packages.
+The panel checks both Python files before it starts anything. It stops with one error that lists every problem when:
+
+- a setting from `config.example.py` or `devices.example.py` is missing (the names in capital letters, such as `WEB_SERVER_CONFIG`);
+- `config.py` has a capitalized name that this version does not use;
+- a group in `config.py` or `devices.py` has a key that this version does not use, for example after a spelling mistake.
+
+This protects you: an ignored name could be a protection that you believe is active. Keys that are described as optional below may be left out. Your own helper names in `config.py` must be lowercase or start with `_`. Home Assistant status-topic keys are required when discovery is enabled. Active configs and runtime state/logs are ignored by Git and omitted from clean release packages.
 
 ### Start manually
 
@@ -128,7 +136,7 @@ cd homelab-panel
 python3 app.py
 ```
 
-By default the panel listens on `http://HOST:5000/` (bind address `0.0.0.0`, port `5000`). The entry point starts Waitress with one process and two request threads by default. Optional `WEB_SERVER_CONFIG` sets its bind address, port, threads, connection limit, backlog and inactive-connection cleanup. These are configuration keys, not app CLI flags. The panel starts its MQTT listener and status monitor even when imported, so run exactly one panel process. Do not use multiple Gunicorn workers, Gunicorn `--preload`, or a development reloader with this startup lifecycle.
+By default the panel listens on `http://HOST:5000/` (bind address `0.0.0.0`, port `5000`). The entry point starts Waitress with one process and two request threads by default. `WEB_SERVER_CONFIG` sets its bind address, port, threads, connection limit, backlog and inactive-connection cleanup. These are configuration keys, not app CLI flags. The panel starts its MQTT listener and status monitor even when imported, so run exactly one panel process. Do not use multiple Gunicorn workers, Gunicorn `--preload`, or a development reloader with this startup lifecycle.
 
 On a remote Linux host, run each agent in its own terminal, from the project root:
 
@@ -141,7 +149,7 @@ The status indicator publishes availability, uptime, boot metadata, current comm
 
 ### Run as systemd services
 
-Edit each supplied unit's `User`, `Group`, `WorkingDirectory`, and `ExecStart` to match your host. For the panel, `ExecStart` must use the Python environment containing Flask/Paho/Waitress and the full path to `homelab-panel/app.py`; `WorkingDirectory` points to `homelab-panel/`. `/usr/bin/python3` works with the apt installation above. For the optional panel venv, use its full Python path. The existing example paths/usernames are deployment placeholders. For example, for a panel venv under `/home/example-user/Homelab-Panel`:
+Edit each supplied unit's `User`, `Group`, `WorkingDirectory`, and `ExecStart` to match your host. For the panel, `ExecStart` must use the Python environment containing Flask/Paho/Waitress and the full path to `homelab-panel/app.py`; `WorkingDirectory` points to `homelab-panel/`. `/usr/bin/python3` works with the apt installation above. For the optional panel venv, use its full Python path. The supplied units use `/opt/homelab-panel` as the project folder; that path and the username are placeholders. For example, for a panel venv under `/home/example-user/Homelab-Panel`:
 
 ```ini
 WorkingDirectory=/home/example-user/Homelab-Panel/homelab-panel
@@ -159,7 +167,7 @@ sudo systemctl enable --now homelab-controll.service
 sudo systemctl enable --now homelab-control-status-indicator.service homelab-control-command-listener.service
 ```
 
-Install only the services used on that host. `daemon-reload` rereads unit files. `enable --now` enables startup at boot and starts the service immediately. The original panel unit filename is `homelab-controll.service`.
+Install only the services used on that host. `daemon-reload` rereads unit files. `enable --now` enables startup at boot and starts the service immediately. The panel unit filename is `homelab-controll.service`.
 
 Useful service commands:
 
@@ -171,10 +179,10 @@ journalctl -u homelab-controll.service -f
 
 `restart` reloads the app and its configuration. `status` shows service health. `journalctl -u UNIT` limits logs to that unit; `-f` follows new log entries. Substitute either agent service name when investigating that agent.
 
-### Replacing an existing installation
+### Replacing an installation
 
-1. Stop `homelab-controll.service`, replace the project source (including `modules/`, templates, `static/dashboard.js`, `shared_modules/`, root `VERSION`, and `requirements.txt`), and preserve your active `configs/` and `state/` directories.
-2. Install `python3-waitress` alongside the existing Flask/Paho system packages, or install `requirements.txt` into your panel venv. Use the same Python environment as your panel service.
+1. Stop `homelab-controll.service`, replace the project source, and keep your active `configs/` and `state/` directories. Use the same version of the panel and of every agent.
+2. Compare your configs with the example files: add missing settings and remove names that are no longer there. The panel lists them if it finds any.
 3. Point the panel unit's `ExecStart` to the Python environment containing those packages and to the current `homelab-panel/app.py`. Keep the full project layout and your actual `User`/`Group`/paths.
 4. Run `sudo systemctl daemon-reload` and `sudo systemctl restart homelab-controll.service`. Reload the dashboard once to load the new JavaScript.
 
@@ -200,7 +208,7 @@ Start with the defaults: one Waitress process, two request threads, a 10-second 
 
 Cache reuse happens inside the existing application. No Apache, Redis, Flask-Caching, container or OS change is needed. The bounded JSON cache avoids repeated decoding; shared prepared views and escaped card/job fragments avoid rebuilding unchanged browser responses. Login sessions, flashes and action responses remain private and uncached. WoL and shutdown/reboot confirmation continue to probe devices directly.
 
-Repeated identical runtime fields, including retained boot IDs, skip the atomic disk write. Actual changes are still written immediately; there is no delayed flush or write-behind data-loss window. History and jobs retain their existing persistence behavior.
+Repeated identical runtime fields, including retained boot IDs, skip the atomic disk write. Actual changes are still written immediately; there is no delayed flush or write-behind data-loss window.
 
 Alpine Linux is an optional operating system choice, not an application cache. It does not automatically make Python requests faster. If you choose Alpine on the original Zero W, use its Raspberry Pi **armhf** image and check dependencies for that board. The bundled services require systemd; Alpine's normal OpenRC installation needs a separately adapted service setup. Keep the current OS initially when comparing application resource usage. See [Alpine Raspberry Pi compatibility](https://wiki.alpinelinux.org/wiki/Raspberry_Pi).
 
@@ -244,24 +252,23 @@ Keep `PANEL_HISTORY_MAX_ENTRIES` and `PANEL_JOB_MAX_ENTRIES` appropriate to your
 | `PAGE_REFRESH_SECONDS` | Integer, `15`, minimum `1` | Interval between incremental JSON updates; hidden tabs pause polling |
 | `PANEL_HISTORY_MAX_ENTRIES` | Integer, example `500`, minimum `1` | Maximum persisted panel events per device |
 | `PANEL_JOB_MAX_ENTRIES` | Integer, `100`, minimum `1` | Maximum retained/available panel jobs per device; independent of the initial visible batch |
-| `DASHBOARD_JOB_PAGE_SIZE` | Optional integer, `5`, minimum `1`, capped by `PANEL_JOB_MAX_ENTRIES` | Initial job count per device and each older-job loading step; does not change storage/history retention |
+| `DASHBOARD_JOB_PAGE_SIZE` | Integer, `5`, minimum `1`, capped by `PANEL_JOB_MAX_ENTRIES` | Initial job count per device and each older-job loading step; does not change storage/history retention |
 
 ### `MQTT_CONFIG`
 
 | Key | Type / example | Effect |
 |---|---|---|
-| `host` | String, `"192.168.1.10"` | Broker hostname/IP |
+| `host` | String, `"192.0.2.10"` | Broker hostname/IP |
 | `port` | Integer, `1883` | Broker port |
 | `keepalive` | Integer, `60` | Keepalive seconds for the long-running panel MQTT connection; one-shot publication uses fixed `60` |
 | `user` | String, `""` | Broker username; empty skips username authentication |
 | `pass` | String, `""` | Broker password |
 | `qos` | Integer, `0`, `1`, or `2` | QoS for commands sent by the shared Paho publisher |
-| `retain` | Boolean, `False` | Retention for forwarded remote commands; keep **False** to avoid replaying a power command |
 | `client_id_panel_status` | String, `"homelab-panel-status"` | MQTT subscriber client ID; use a unique ID per running client |
 | `panel_control_topic` | String, `"homelab-panel/control"` | JSON command input used by HA buttons; empty disables this input and button discovery |
 | `log_payloads` | Optional boolean, `False` | Print full incoming panel MQTT telemetry when True; error, connection and action logs remain enabled independently |
 
-Use broker ACLs to restrict who can publish to control topics. Website login does not authenticate MQTT clients. Incoming retained messages on the **panel** control topic are rejected. The separate remote agent does not currently reject retained commands, so never retain commands sent directly to its control topic either.
+Use broker ACLs to restrict who can publish to control topics. Website login does not authenticate MQTT clients. The panel never sends a command as a retained message, and neither the panel nor the agent runs one; see [Retained commands](#retained-commands).
 
 ### `HOME_ASSISTANT_CONFIG`
 
@@ -276,7 +283,7 @@ Use broker ACLs to restrict who can publish to control topics. Website login doe
 | `qos` | `1` | QoS for discovery, HA state, and panel availability publication |
 | `retain` | `True` | Retains discovery documents at the broker; HA state/availability are retained independently |
 
-Keep discovery, state, availability, HA status, and control topics distinct. The HA button's own MQTT command always has `retain=False`; it uses HA's default button command QoS of `0`. Discovery retention does not change the separate `MQTT_CONFIG["retain"]` setting used for forwarding remote commands.
+Keep discovery, state, availability, HA status, and control topics distinct. The HA button's own MQTT command always has `retain=False`; it uses HA's default button command QoS of `0`. The `retain` setting here applies only to discovery.
 
 ### `WEB_AUTH_CONFIG`
 
@@ -369,12 +376,12 @@ Use nonempty, stable device/button IDs containing letters, digits, `_`, or `-` f
 Use `$TITLE` when a confirmation should follow the configured device title automatically. The supplied examples use `$TITLE` by default for every non-empty `confirm` value, so changing a device `title` automatically updates its browser prompts. The replacement is performed only for the browser confirmation text; it does not change the button label, MQTT device ID, command payload, or Home Assistant entity. For example:
 
 ```python
-"title": "Zotac RI531",
+"title": "Example Server",
 # ...
 "confirm": "Er du sikker på at du vil slukke '$TITLE' om 1 minut?",
 ```
 
-renders as `Er du sikker på at du vil slukke 'Zotac RI531' om 1 minut?`. Literal confirmation strings without `$TITLE` continue to work unchanged. Confirmation strings are JSON-encoded when inserted into the page, so quotes in the resolved text cannot break the JavaScript confirmation call. The same placeholder is accepted by local button confirmations and resolves against `LOCAL_SERVER["title"]`.
+renders as `Er du sikker på at du vil slukke 'Example Server' om 1 minut?`. Confirmation strings without `$TITLE` are shown as written. Confirmation strings are JSON-encoded when inserted into the page, so quotes in the resolved text cannot break the JavaScript confirmation call. The same placeholder is accepted by local button confirmations and resolves against `LOCAL_SERVER["title"]`.
 
 Example custom button:
 
@@ -396,7 +403,7 @@ Its remote `homelab-control/configs/config.json` must independently allow `run_w
 
 ### Local buttons
 
-`LOCAL_SERVER` contains `title`, `name`, and `buttons`. `title` is the local section heading on the Homelab Panel webpage. `name` is the required Home Assistant device name and should normally be the real machine/device name, for example `"Mac Mini"`; Home Assistant combines that device name with each button label. Each button has `id`, `label`, `script`, `color`, `icon`, and `confirm`, with the same display meanings as above. The supplied non-empty local `confirm` examples also use `$TITLE`, which resolves from `LOCAL_SERVER["title"]` rather than the separate Home Assistant `name`. `script` is a direct executable filename inside the project's `scripts/` directory. Both web and HA commands select an existing button ID; incoming MQTT cannot supply a script path or command arguments.
+`LOCAL_SERVER` contains `title`, `name`, and `buttons`. `title` is the local section heading on the Homelab Panel webpage. `name` is the required Home Assistant device name and should normally be the real machine/device name, for example `"Panel Host"`; Home Assistant combines that device name with each button label. Each button has `id`, `label`, `script`, `color`, `icon`, and `confirm`, with the same display meanings as above. The supplied non-empty local `confirm` examples also use `$TITLE`, which resolves from `LOCAL_SERVER["title"]` rather than the separate Home Assistant `name`. `script` is a direct executable filename inside the project's `scripts/` directory. Both web and HA commands select an existing button ID; incoming MQTT cannot supply a script path or command arguments.
 
 ## Remote agent configuration: `homelab-control/configs/config.json`
 
@@ -421,7 +428,7 @@ Its remote `homelab-control/configs/config.json` must independently allow `run_w
 
 All status/history/jobs/boot topics are explicit current configuration keys. Match every output topic to the panel's corresponding device topic.
 
-Each command is an object:
+Each command is an object. The listener reports any other form at startup and does not run that command:
 
 ```json
 "run_watchtower": {
@@ -513,10 +520,36 @@ QoS 0 success means the message was sent locally; QoS 1/2 success waits for the 
 The agent's `topics.control_power` accepts only the current JSON job envelope:
 
 ```json
-{"command":"run_watchtower","job_id":"abc123","source":"Homelab Panel"}
+{"command":"run_watchtower","job_id":"abc123","source":"Homelab Panel","sent_at":"2027-01-01T12:00:00+01:00"}
 ```
 
-`command` selects its allow-list entry. `job_id` is required and correlates the result with the panel job. `source` is required and identifies the caller. Results are published on `status_jobs`, not on the panel control topic. Do not send a panel `target` envelope directly to the agent.
+`command` selects its allow-list entry. `job_id` is required and correlates the result with the panel job. `source` is required and identifies the caller. `sent_at` is optional: the time of sending, used only to explain a retained command. Results are published on `status_jobs`, not on the panel control topic. Do not send a panel `target` envelope directly to the agent.
+
+### Retained commands
+
+A broker keeps a retained message and sends it again at every connection. A retained shutdown command could therefore turn a device off long after it was meant.
+
+- The panel always sends commands without the retained flag. There is no setting for it.
+- The agent runs no retained command: not shutdown, reboot, their cancel commands, or any other. The panel does the same on its own control topic.
+- The publisher refuses `--retain` for a command to the agent's `topics.control_power`.
+
+When the agent refuses a retained command, it writes a `WARNING` line in its log at every connection (`journalctl -u homelab-control-command-listener.service`). It also adds the warning to the device's history in the panel, once for each message until the service restarts. A retained command on the panel's own topic is only in the panel's log. The warning contains:
+
+| Part | Meaning |
+|---|---|
+| Topic, command, source, job | Where the message is stored, and what the sender wrote in it |
+| Sent | The `sent_at` time from the message. The panel always adds it. MQTT itself does not store the time, so for other senders this is `unknown` |
+| The same job was already received here at | When this device received the same job before, if it is still in its job list |
+
+These values come from the message, so a sender can write anything in them. If the source is not your panel, look for the retained flag in other programs that send to this topic, such as an automation, a script or an MQTT bridge.
+
+The message stays at the broker, so you can investigate it. Clear it afterwards with an empty retained message:
+
+```bash
+printf '' | python3 shared_modules/mqtt.py --config homelab-control/configs/config.json --topic example-server/control/power --retain
+```
+
+Limit: if the agent is connected at the moment someone sends a retained command, the broker delivers it as a normal command and it runs once. The agent cannot see the flag then. It refuses the stored copy at the next connection.
 
 ### Command flag reference
 
@@ -536,7 +569,7 @@ python3 shared_modules/mqtt.py --help
 | `--request-stdin` | Boolean flag; **internal only**; mutually exclusive with `--config` | Reads one complete JSON worker request from stdin and prints JSON `[success, message]` | Used by `publish_message()` so a parent process can enforce a hard timeout. Do not use this as the normal manual interface. |
 | `--topic TOPIC` | String; required with `--config` | Selects one exact MQTT destination. Empty topics and `+` / `#` wildcard topics are rejected before connecting. | `--topic homelab-panel/control`; the message body itself still comes from stdin |
 | `--qos {0,1,2}` | Integer; optional; default `1` | Chooses MQTT delivery QoS: `0` at-most-once, `1` at-least-once, `2` exactly-once at the MQTT protocol level | Commands may use the QoS required by your setup; this does **not** prove a remote script succeeded |
-| `--retain` | Boolean flag; optional; default **off** | Sets the MQTT retained flag on the publication | Appropriate for status/telemetry when intended. **Never retain power/control commands**, because a broker could replay them to a reconnecting subscriber. |
+| `--retain` | Boolean flag; optional; default **off** | Sets the MQTT retained flag on the publication | Appropriate for status/telemetry when intended. Refused for a command to `topics.control_power` in the same config, because the broker would send it again at every connection. An empty payload is allowed and clears the topic. |
 | `--timeout SECONDS` | Positive finite number; optional; default `20` seconds | Sets the total publication deadline, covering worker startup, DNS, connect, publish, and any required MQTT acknowledgement | Decimal values are accepted, e.g. `--timeout 2.5`; zero, negative, NaN, or infinity are rejected |
 
 Normal mode example, publishing retained telemetry:
@@ -578,7 +611,7 @@ The remaining flags below belong to external tools. They are **not** arguments t
 | `journalctl -u UNIT -f` | `-u` selects one systemd unit; `-f` follows new entries | `journalctl -u homelab-controll.service -f` |
 | `chmod +x FILE` | `+x` adds executable permission using symbolic mode syntax | `chmod +x scripts/*.sh` |
 | `python3 -c CODE` | `-c` executes the supplied Python code string | Used above to generate a Flask session key |
-| `python3 -B ...` | `-B` disables Python bytecode writes | Used by the offline test command so checks do not create `__pycache__` |
+| `python3 -B ...` | `-B` disables Python bytecode writes | Used by the test command so checks do not create `__pycache__` |
 | `python3 -m unittest ...` | `-m` runs a module; `discover` enables test discovery; `-s tests` selects the test directory; `-v` prints individual results | `python3 -B -m unittest discover -s tests -v` from the project root |
 
 ### Bundled power scripts and external flags
@@ -611,7 +644,7 @@ The dashboard lists each device’s newest jobs first. Each list shows approxima
 - History records commands, results/messages, jobs, WoL attempts, availability transitions/durations, boot events, and MQTT connection events. Category and error filters are available.
 - A new Linux boot ID clears the current remote command fields, resets the action, and appends a boot event to history. Restarting only a service during the same boot does not perform boot cleanup.
 
-Runtime data lives under `homelab-panel/state/`, `homelab-control/state/`, and `homelab-control/logs/`. Keep needed runtime data when upgrading; it is not part of the clean source ZIP.
+Runtime data lives under `homelab-panel/state/`, `homelab-control/state/`, and `homelab-control/logs/`. Keep this data when you replace the program files; it is not part of the source ZIP.
 
 ## Troubleshooting
 
@@ -621,25 +654,25 @@ Use `/mqtt-diagnostics` to inspect subscriptions and received messages, includin
 
 Review scripts before allowing them, protect MQTT with authentication/ACLs, and configure website login/HTTPS as appropriate. Discovery is disabled by default; enabling it exposes the configured action buttons to authorized MQTT clients. A successful power-script exit only proves scheduling/cancellation, not that a host has completed its physical power transition.
 
-## Offline checks
+## Tests
 
-With Python 3.10+, Flask, Paho MQTT and Waitress installed, from the project root:
+The simulated tests need only Python 3.10 or newer, from the project root:
 
 ```bash
 python3 -B -m unittest discover -s tests -v
 ```
 
-`-B` disables bytecode writes; `-m unittest` runs Python's test runner; `discover` finds tests, `-s tests` selects the directory, and `-v` shows individual results. The panel tests mock broker/subprocess activity and use temporary runtime state. Publisher tests also run a small MQTT protocol peer bound only to `127.0.0.1` on a temporary port, exercising the real Paho client. They require permission for localhost sockets and do not contact your broker or run real power commands.
+`-B` disables bytecode writes; `-m unittest` runs Python's test runner; `discover` finds tests, `-s tests` selects the directory, and `-v` shows individual results. `tests/simulated.py` stands in for Flask, Jinja, Waitress and Paho MQTT. A guard stops every write outside `tests/.work/`, every unexpected program and all network use. Three tests of the real MQTT traffic are skipped here.
 
-For the optional browser check, install Playwright separately (`npm install --no-save playwright`, then `npx playwright install chromium`) and run:
+With Flask, Waitress and Paho MQTT installed, the same tests can use the real packages. They then also use connections inside your own computer (`127.0.0.1`), and nothing is skipped:
 
 ```bash
-node tests/dashboard_browser.cjs
+HOMELAB_REAL_LIBRARIES=yes python3 -B -m unittest discover -s tests -v
 ```
 
-Set `PYTHON=.venv/bin/python` if using the panel venv, or `CHROMIUM_EXECUTABLE_PATH` to use an existing Chromium install. The browser check starts a temporary Waitress fixture on localhost with mocked device actions; it never contacts your devices or broker.
+The optional virtual machine tests run everything with the newest and oldest supported packages, open the web page in a real browser, and build and test the executables. See [tests/vm/README.md](tests/vm/README.md). No test contacts your broker or devices, or runs a real power command.
 
-Read `commented_code_map.md` for implementation explanations and `VALIDATION.md` for package verification details.
+Read `commented_code_map.md` for implementation explanations.
 
 ---
 

@@ -1,5 +1,5 @@
 /* Optional end-to-end check: requires Playwright + a Chromium install and Python deps.
- * PYTHON=.venv/bin/python node tests/dashboard_browser.cjs
+ * PYTHON=.venv/bin/python node tests/vm/dashboard_browser.cjs
  * CHROMIUM_EXECUTABLE_PATH may select an existing local Chromium binary.
  * All power/MQTT work is mocked; the fixture listens on localhost only.
  */
@@ -13,7 +13,7 @@ const fixture = String.raw`
 import json, sys, tempfile, time
 from pathlib import Path
 sys.path.insert(0, "tests")
-from test_home_assistant import load_panel
+from support import load_panel
 from flask import request, jsonify
 from datetime import datetime
 from waitress import create_server
@@ -68,7 +68,7 @@ server.run()
 
 (async () => {
   const server = spawn(process.env.PYTHON || 'python3', ['-B', '-u', '-c', fixture], {
-    cwd: path.resolve(__dirname, '..'), env: process.env, stdio: ['ignore', 'pipe', 'pipe'],
+    cwd: path.resolve(__dirname, '../..'), env: process.env, stdio: ['ignore', 'pipe', 'pipe'],
   });
   let browser;
   let stderr = '';
@@ -205,6 +205,8 @@ server.run()
     await pagingList.hover();
     await paging.mouse.wheel(0, 300);
     await paging.waitForFunction(() => Number(document.querySelector('.job-list').dataset.jobsLimit) === 10);
+    // The page ignores scrolling until the frame after it has redrawn the list.
+    await paging.waitForFunction(() => !document.querySelector('.job-list').dataset.updating);
     await pagingList.evaluate((node) => { node.scrollTop = node.scrollHeight; });
     await paging.waitForFunction(() => Number(document.querySelector('.job-list').dataset.jobsLimit) === 15);
     // Allow one deliberately failed older-job read, then retry with the same button.

@@ -8,11 +8,10 @@ import runpy
 import sys
 import tempfile
 import threading
-import types
 import unittest
 from unittest.mock import patch
 
-from test_home_assistant import ROOT, load_panel
+from support import ROOT, example_configs, load_panel
 
 
 class PiRuntimeTests(unittest.TestCase):
@@ -147,13 +146,7 @@ class PiRuntimeTests(unittest.TestCase):
 
     def test_direct_start_applies_config_and_imports_server_before_workers(self):
         """The normal app entry uses actual config values and starts each runtime once."""
-        package = types.ModuleType("configs")
-        package.__path__ = []
-        fixtures = {"configs": package}
-        for name, filename in (("configs.config", "config.example.py"), ("configs.devices", "devices.example.py")):
-            module = types.ModuleType(name)
-            exec((ROOT / "homelab-panel/configs" / filename).read_text(), module.__dict__)
-            fixtures[name] = module
+        fixtures = example_configs()
         fixtures["configs.config"].WEB_SERVER_CONFIG = {"host": "127.0.0.1", "port": 8081, "threads": 3}
         fixtures["configs.config"].STATE_CACHE_CONFIG = {"enabled": False, "max_files": 1, "max_bytes": 64}
         with patch.dict(sys.modules, fixtures), patch.object(sys, "argv", ["app.py"]), \

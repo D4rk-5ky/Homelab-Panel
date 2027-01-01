@@ -6,7 +6,7 @@ import os
 from pathlib import Path
 import sys
 
-# Direct-file invocation remains available to the original shell callers.
+# The shell library runs this file directly.
 if str(Path(__file__).resolve().parents[1]) not in sys.path:
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from shared_modules.cli import add_version_argument
@@ -21,21 +21,25 @@ def json_get(config_path, key):
     print(data)
 
 
-def append_history(history_file, lock_file, max_entries, command, result, message, timestamp):
+def load_history(path):
+    """Read the stored events; a missing or broken file counts as empty."""
+    try:
+        with open(path, "r", encoding="utf-8") as f:
+            data = json.load(f)
+    except (FileNotFoundError, OSError, json.JSONDecodeError, TypeError):
+        return []
+    return data if isinstance(data, list) else []
+
+
+def append_history(history_file, lock_file, max_entries, command, result, message, timestamp,
+                   *, event_type="command_status", severity=None):
     """Append and cap command history under the existing exclusive file lock."""
     max_entries = max(1, int(max_entries))
 
     os.makedirs(os.path.dirname(history_file), exist_ok=True)
     with open(lock_file, "a+", encoding="utf-8") as lock:
         fcntl.flock(lock.fileno(), fcntl.LOCK_EX)
-        try:
-            with open(history_file, "r", encoding="utf-8") as f:
-                history = json.load(f)
-        except (FileNotFoundError, OSError, json.JSONDecodeError, TypeError):
-            history = []
-
-        if not isinstance(history, list):
-            history = []
+        history = load_history(history_file)
 
         command_lower = command.lower()
         if "shutdown" in command_lower or "reboot" in command_lower:
@@ -49,14 +53,13 @@ def append_history(history_file, lock_file, max_entries, command, result, messag
 
         history.append({
             "timestamp": timestamp,
-            "archived_at": timestamp,
             "command": command,
             "result": result,
             "message": message,
             "source": "Remote enhed",
             "category": category,
-            "event_type": "command_status",
-            "severity": "error" if result.lower() == "failure" else "info",
+            "event_type": event_type,
+            "severity": severity or ("error" if result.lower() == "failure" else "info"),
         })
         history = history[-max_entries:]
 
@@ -69,14 +72,7 @@ def append_history(history_file, lock_file, max_entries, command, result, messag
 
 def history_payload(path):
     """Print compact history JSON, retaining the existing corrupt/missing fallback."""
-    try:
-        with open(path, "r", encoding="utf-8") as f:
-            data = json.load(f)
-    except (FileNotFoundError, OSError, json.JSONDecodeError, TypeError):
-        data = []
-    if not isinstance(data, list):
-        data = []
-    print(json.dumps(data, ensure_ascii=False, separators=(",", ":")))
+    print(json.dumps(load_history(path), ensure_ascii=False, separators=(",", ":")))
 
 
 def cli_main():

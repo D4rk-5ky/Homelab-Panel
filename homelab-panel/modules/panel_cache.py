@@ -98,7 +98,7 @@ class PanelJobsCache:
                             continue
                         key = (str(job.get("job_id")), str(job.get("updated_at")))
                         if key not in known:
-                            jobs.append({**job, "origin": "Homelab Control"})
+                            jobs.append(job)
                 jobs.sort(key=lambda j: str(j.get("updated_at") or j.get("queued_at") or ""), reverse=True)
                 self._devices[device_id] = (copy.deepcopy(sources), jobs[:limit])
             return copy.deepcopy(self._devices[device_id][1])

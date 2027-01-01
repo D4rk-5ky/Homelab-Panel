@@ -14,12 +14,9 @@ import types
 import unittest
 from unittest.mock import Mock, patch
 
-ROOT = Path(__file__).resolve().parents[1]
-if str(ROOT) not in sys.path:
-    sys.path.insert(0, str(ROOT))
+from support import REAL, ROOT, load_panel
 from shared_modules import mqtt as shared_mqtt
 publisher = shared_mqtt
-from test_home_assistant import load_panel
 
 
 class PublisherTests(unittest.TestCase):
@@ -158,7 +155,7 @@ class PublisherTests(unittest.TestCase):
              patch.object(shared_mqtt.mqtt, 'Client', return_value=client) as build:
             transport = shared_mqtt.MqttClient(
                 {'host': 'broker'},
-                subscriptions=[('legacy/topic', 1)],
+                subscriptions=[('paho1/topic', 1)],
                 on_connect=lambda: events.append(('connect',)),
                 on_disconnect=lambda reason: events.append(('disconnect', reason)),
             )
@@ -167,7 +164,7 @@ class PublisherTests(unittest.TestCase):
         self.assertNotIn('callback_api_version', build.call_args.kwargs)
         client.on_connect(client, None, {}, 0)
         self.assertTrue(transport.connected)
-        client.subscribe.assert_called_once_with('legacy/topic', qos=1)
+        client.subscribe.assert_called_once_with('paho1/topic', qos=1)
         client.on_disconnect(client, None, 7)
         self.assertFalse(transport.connected)
         self.assertEqual(events, [('connect',), ('disconnect', '7')])
@@ -187,7 +184,7 @@ class PublisherTests(unittest.TestCase):
         with patch.object(shared_mqtt.mqtt, 'CallbackAPIVersion', None, create=True), \
              patch.object(shared_mqtt.mqtt, 'Client', return_value=client) as build:
             ok, message = publisher._publish_once(
-                {'host': 'broker'}, 'legacy/topic', 'payload', qos=0, retain=False, timeout=20
+                {'host': 'broker'}, 'paho1/topic', 'payload', qos=0, retain=False, timeout=20
             )
         self.assertTrue(ok, message)
         self.assertNotIn('callback_api_version', build.call_args.kwargs)
@@ -211,7 +208,7 @@ class PublisherTests(unittest.TestCase):
     def test_panel_actions_reuse_shared_publisher_and_current_json_envelope(self):
         """Panel remote actions use the shared publisher with the current JSON job envelope."""
         panel = load_panel()
-        panel.MQTT_CONFIG.update(qos=2, retain=False)
+        panel.MQTT_CONFIG.update(qos=2)
         action_module = sys.modules[panel.ACTION_MANAGER.__class__.__module__]
         with patch.object(action_module, 'publish_message', return_value=(False, 'failed')) as publish:
             self.assertEqual(
@@ -221,6 +218,7 @@ class PublisherTests(unittest.TestCase):
                 (False, 'failed'),
             )
         payload = json.loads(publish.call_args.args[2])
+        payload.pop('sent_at')  # See test_retained_commands.py.
         self.assertEqual(payload, {'command': 'run_watchtower', 'job_id': 'job-1', 'source': 'test-suite'})
         publish.assert_called_once_with(
             panel.MQTT_CONFIG, 'example-server/control/power', publish.call_args.args[2], qos=2, retain=False
@@ -304,6 +302,7 @@ os.execv(sys.executable,[sys.executable,*sys.argv[1:]])
             self.assertFalse(capture.exists())
 
 
+@unittest.skipUnless(REAL, "needs the real Paho MQTT; runs in the virtual machine")
 class WireTests(unittest.TestCase):
     """Exercise the real installed Paho against a tiny localhost protocol peer."""
 

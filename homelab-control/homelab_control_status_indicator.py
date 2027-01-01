@@ -170,7 +170,6 @@ def append_boot_history(current_boot_id: str) -> None:
     now = datetime.now().isoformat(timespec="seconds")
     append_history_record({
         "timestamp": now,
-        "archived_at": now,
         "command": "boot",
         "result": "success",
         "message": "Device started a new Linux boot session",
@@ -183,19 +182,16 @@ def append_boot_history(current_boot_id: str) -> None:
     })
 
 
-def initialize_boot_state() -> bool:
+def initialize_boot_state() -> None:
     current_boot_id = get_current_boot_id()
-    new_boot = is_new_machine_boot(current_boot_id)
 
-    if new_boot:
+    if is_new_machine_boot(current_boot_id):
         clear_current_command_status()
         write_action("idle")
         append_boot_history(current_boot_id)
 
     if current_boot_id:
         write_text_file(BOOT_ID_FILE, current_boot_id)
-
-    return new_boot
 
 
 def publish(topic: str, payload: str, retain: bool, qos: int) -> None:

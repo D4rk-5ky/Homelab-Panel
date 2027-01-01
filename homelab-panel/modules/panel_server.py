@@ -1,7 +1,7 @@
 """Validate the panel's small, explicit Waitress configuration before startup."""
 
 
-def server_options(config=None):
+def server_options(config):
     """Merge Pi-friendly defaults and reject typos/invalid values before workers run."""
     options = {
         "host": "0.0.0.0",
@@ -12,8 +12,6 @@ def server_options(config=None):
         "channel_timeout": 30,
         "cleanup_interval": 5,
     }
-    if config is None:
-        config = {}
     if not isinstance(config, dict):
         raise ValueError("WEB_SERVER_CONFIG must be a dictionary")
     unknown = config.keys() - options.keys()

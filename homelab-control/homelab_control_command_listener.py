@@ -22,11 +22,15 @@ if __name__ == "__main__":
     from shared_modules.cli import parse_service_cli
     parse_service_cli('Run the Homelab Control MQTT command listener. Executes only scripts allowed by homelab-control/configs/config.json. No arguments starts the service.')
 
+from shared_modules.commands import command_details, retained_warning
+from shared_modules.control_helpers import append_history, load_history
 from shared_modules.mqtt import MqttClient
 SCRIPTS_DIR = os.path.join(PROJECT_ROOT, "scripts")
 CONFIG_FILE = os.path.join(BASE_DIR, "configs", "config.json")
 STATE_DIR = os.path.join(BASE_DIR, "state")
 JOBS_FILE = os.path.join(STATE_DIR, "jobs.json")
+HISTORY_FILE = os.path.join(STATE_DIR, "history.json")
+HISTORY_LOCK_FILE = os.path.join(STATE_DIR, "history.lock")
 
 
 with open(CONFIG_FILE, "r", encoding="utf-8") as f:
@@ -48,9 +52,13 @@ JOB_HISTORY_MAX_ENTRIES = max(1, int(CONFIG["timing"]["job_history_max_entries"]
 JOBS_LOCK = threading.Lock()
 JOB_SEMAPHORE = threading.Semaphore(MAX_PARALLEL_JOBS)
 MQTT_CLIENT = None
+# The retained command that is already in the history; the broker repeats it at every reconnect.
+LAST_RETAINED_PAYLOAD = None
 
 
 TOPIC_JOBS = CONFIG["topics"]["status_jobs"]
+TOPIC_HISTORY = CONFIG["topics"]["status_history"]
+HISTORY_MAX_ENTRIES = CONFIG["timing"]["history_max_entries"]
 
 
 def timestamp_now() -> str:
@@ -165,7 +173,6 @@ def clean_output(stdout: str, stderr: str) -> str:
 
 
 def run_job(job_id: str, command: str, spec: dict) -> None:
-    queued_at = time.time()
     with JOB_SEMAPHORE:
         started_at_epoch = time.time()
         started_at = timestamp_now()
@@ -280,6 +287,10 @@ def run_job(job_id: str, command: str, spec: dict) -> None:
             print(f"Failed to execute {spec['script']}: {exc}", flush=True)
 
 
+def clean_job_id(job_id: str) -> str:
+    return "".join(ch for ch in job_id if ch.isalnum() or ch in "-_")[:64]
+
+
 def queue_command(command: str, requested_job_id: str, source: str) -> str | None:
     raw_spec = COMMAND_MAP.get(command)
     spec = normalize_command_spec(command, raw_spec)
@@ -287,7 +298,7 @@ def queue_command(command: str, requested_job_id: str, source: str) -> str | Non
         print(f"Unknown command: {command}", flush=True)
         return None
 
-    job_id = "".join(ch for ch in requested_job_id if ch.isalnum() or ch in "-_")[:64]
+    job_id = clean_job_id(requested_job_id)
     if not job_id:
         print("Rejected command without a valid job_id", flush=True)
         return None
@@ -332,7 +343,33 @@ def on_connect() -> None:
     publish_jobs()
 
 
+def report_retained(topic: str, payload: str) -> None:
+    """Warn about a stored command in the log and, once, in the history that the panel shows."""
+    global LAST_RETAINED_PAYLOAD
+    details = command_details(payload)
+    job_id = clean_job_id(details["job_id"])
+    received_at = next((str(job.get("queued_at", "")) for job in get_jobs_snapshot()
+                        if job_id and job.get("job_id") == job_id), "")
+    warning = retained_warning(topic, details, received_at)
+    print(f"WARNING: {warning}", flush=True)
+    if payload == LAST_RETAINED_PAYLOAD:
+        return
+    LAST_RETAINED_PAYLOAD = payload
+    try:
+        append_history(HISTORY_FILE, HISTORY_LOCK_FILE, HISTORY_MAX_ENTRIES, details["command"] or "unknown",
+                       "rejected", warning, datetime.now().isoformat(timespec="seconds"),
+                       event_type="retained_command", severity="warning")
+        history = json.dumps(load_history(HISTORY_FILE), ensure_ascii=False, separators=(",", ":"))
+        MQTT_CLIENT.publish(TOPIC_HISTORY, history, qos=1, retain=True)
+    except OSError as exc:
+        print(f"Could not store the warning in the history: {exc}", flush=True)
+
+
 def on_message(topic: str, payload: str, retain: bool, qos: int) -> None:
+    # The broker sends a retained message again at every connection, also long after it was meant.
+    if retain:
+        report_retained(topic, payload)
+        return
     parsed = parse_control_payload(payload)
     if parsed is None:
         print("Rejected invalid command payload; expected JSON command/job_id/source", flush=True)
@@ -348,6 +385,10 @@ def on_message(topic: str, payload: str, retain: bool, qos: int) -> None:
 def main() -> int:
     global MQTT_CLIENT
     os.makedirs(STATE_DIR, exist_ok=True)
+    for command, raw_spec in COMMAND_MAP.items():
+        if normalize_command_spec(command, raw_spec) is None:
+            print(f"Configuration error: command {command} cannot run; in config.json it must be an object with a script",
+                  flush=True)
     recover_interrupted_jobs()
     MQTT_CLIENT = MqttClient(
         CONFIG["mqtt"],

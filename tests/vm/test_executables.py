@@ -7,15 +7,18 @@ from pathlib import Path
 import shutil
 import socket
 import subprocess
+import sys
 import tempfile
 import threading
 import time
 import unittest
 from unittest.mock import patch
 
+ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / 'tests'))
+import support
 import test_mqtt_publish as wire
 
-ROOT = Path(__file__).resolve().parents[1]
 BINARIES = os.environ.get('HOMELAB_BINARY_DIR')
 
 
@@ -28,6 +31,7 @@ class ExecutableTests(unittest.TestCase):
         self.root = Path(self.temp.name)
         self.server = Path(BINARIES).resolve() / 'homelab-panel-server'
         self.client = Path(BINARIES).resolve() / 'homelab-control-client'
+        support.allowed_programs |= {str(self.server), str(self.client)}
         self.env = {**os.environ, 'PATH': '/usr/bin:/bin'}
         self.env.pop('HOMELAB_HELPER_EXECUTABLE', None)
 
@@ -65,9 +69,33 @@ class ExecutableTests(unittest.TestCase):
                 finally:
                     peer.doCleanups()
 
+    def test_outdated_settings_stop_the_server(self):
+        """The executable names the setting, does not print its value and opens no port."""
+        configs = self.root / 'homelab-panel/configs'
+        configs.mkdir(parents=True)
+        examples = ROOT / 'homelab-panel/configs'
+        (configs / 'config.py').write_text((examples / 'config.example.py').read_text() + "PANEL_TOKEN = 'private-value'\n")
+        shutil.copyfile(examples / 'devices.example.py', configs / 'devices.py')
+        result = self.run_binary(self.server, '--root', self.root)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn('config.py: PANEL_TOKEN is not used by this version', result.stderr)
+        self.assertNotIn('private-value', result.stdout + result.stderr)
+        self.assertFalse((self.root / 'homelab-panel/state').exists())
+
+    @staticmethod
+    def publish_packet(topic, payload, retain):
+        """One MQTT 3.1.1 PUBLISH packet with QoS 0."""
+        body = len(topic).to_bytes(2, 'big') + topic.encode() + payload.encode()
+        size, length = len(body), b''
+        while True:
+            size, digit = divmod(size, 128)
+            length += bytes([digit | (128 if size else 0)])
+            if not size:
+                return bytes([0x30 | retain]) + length + body
+
     @contextlib.contextmanager
-    def broker(self):
-        """A loopback MQTT peer acknowledges traffic and never emits commands."""
+    def broker(self, messages=()):
+        """A loopback MQTT peer acknowledges traffic and sends only the given packets."""
         listener = socket.socket()
         listener.bind(('127.0.0.1', 0))
         listener.listen()
@@ -95,7 +123,7 @@ class ExecutableTests(unittest.TestCase):
                             conn.sendall(b'\x20\x02\x00\x00')
                             connected.set()
                         elif kind == 8:
-                            conn.sendall(b'\x90\x03' + body[:2] + b'\x01')
+                            conn.sendall(b'\x90\x03' + body[:2] + b'\x01' + b''.join(messages))
                         elif kind == 3:
                             published.set()
                             if (header >> 1) & 3 == 1:
@@ -130,7 +158,8 @@ class ExecutableTests(unittest.TestCase):
                     process.kill()
                     process.wait(3)
                 output.seek(0)
-                self.assertNotIn('Traceback', output.read())
+                process.log = output.read()
+                self.assertNotIn('Traceback', process.log)
 
     def test_server_templates_static_auth_and_external_state(self):
         """Start real Waitress from only external configs and bundled assets."""
@@ -151,15 +180,7 @@ class ExecutableTests(unittest.TestCase):
                 self.assertTrue(connected.wait(10), 'server did not connect to test broker')
                 conn = http.client.HTTPConnection('127.0.0.1', port, timeout=3)
                 self.addCleanup(conn.close)
-                for _ in range(50):
-                    try:
-                        conn.request('GET', '/login')
-                        response = conn.getresponse()
-                        break
-                    except OSError:
-                        time.sleep(.1)
-                else:
-                    self.fail('Waitress did not start')
+                response = support.get_when_ready(conn, '/login')
                 self.assertEqual(response.status, 200)
                 self.assertIn(b'<form', response.read())
                 conn.request('GET', '/static/dashboard.js')
@@ -182,6 +203,35 @@ class ExecutableTests(unittest.TestCase):
                     self.assertEqual(response.status, 200, path)
                     self.assertTrue(response.read())
         self.assertFalse((self.root / 'shared_modules').exists())
+
+    def test_client_refuses_a_retained_command(self):
+        """A stored command is reported and not run; the same command runs when it is live."""
+        configs = self.root / 'homelab-control/configs'
+        configs.mkdir(parents=True)
+        config = json.loads((ROOT / 'homelab-control/configs/config.example.json').read_text())
+        config['commands'] = {'probe': {'script': 'probe.sh'}}
+        script = self.root / 'probe.sh'
+        script.write_text('#!/bin/sh\necho run >>"${0%/*}/runs"\n')
+        script.chmod(0o755)
+        topic, sent_at = config['topics']['control_power'], '2026-12-30T23:15:00+01:00'
+        stored, live = (json.dumps({'command': 'probe', 'job_id': job, 'source': 'test', 'sent_at': sent_at})
+                        for job in ('stored', 'live'))
+        state = self.root / 'homelab-control/state'
+        with self.broker([self.publish_packet(topic, stored, True), self.publish_packet(topic, live, False)]) as (port, *_):
+            config['mqtt'].update(host='127.0.0.1', port=port)
+            (configs / 'config.json').write_text(json.dumps(config))
+            with self.service(self.client, 'listener') as process:
+                deadline = time.monotonic() + 30
+                while time.monotonic() < deadline and not (
+                        (state / 'jobs.json').exists() and '"success"' in (state / 'jobs.json').read_text()):
+                    time.sleep(.1)
+        self.assertEqual((self.root / 'runs').read_text(), 'run\n')
+        self.assertEqual([job['job_id'] for job in json.loads((state / 'jobs.json').read_text())], ['live'])
+        event, = json.loads((state / 'history.json').read_text())
+        self.assertEqual((event['result'], event['severity']), ('rejected', 'warning'))
+        for text in (event['message'], process.log):
+            self.assertIn('Retained command was not run', text)
+            self.assertIn('Job: stored. Sent: ' + sent_at, text)
 
     def test_client_services_and_frozen_shell_bridge(self):
         """Start both client modes and use real shell helpers with Python trapped."""
